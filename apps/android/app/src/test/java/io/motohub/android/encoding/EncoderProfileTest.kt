@@ -102,4 +102,30 @@ class EncoderProfileTest {
 
         assertEquals(900_000L, repeatFrameAfterUs(effective))
     }
+
+    /** Frames of one second of a 30 fps source that reach the transport under [cap]. */
+    private fun forwardedPerSecond(cap: Int, startNanos: Long = 1_000_000_000L, deadlineNanos: Long = 0L): Int {
+        var deadline = deadlineNanos
+        return (0 until 30).count { frame ->
+            val next = nextFrameDeadline(
+                nowNanos = startNanos + frame * (1_000_000_000L / 30),
+                deadlineNanos = deadline,
+                intervalNanos = 1_000_000_000L / cap
+            )
+            if (next != null) deadline = next
+            next != null
+        }
+    }
+
+    @Test
+    fun `the frame cap is met on average, not rounded down to a divisor of the source rate`() {
+        assertEquals(20, forwardedPerSecond(20))
+        assertEquals(24, forwardedPerSecond(24))
+        assertEquals(12, forwardedPerSecond(12))
+    }
+
+    @Test
+    fun `a source that resumes after a stall does not burst past the cap`() {
+        assertEquals(20, forwardedPerSecond(20, startNanos = 12_000_000_000L, deadlineNanos = 2_000_000_000L))
+    }
 }

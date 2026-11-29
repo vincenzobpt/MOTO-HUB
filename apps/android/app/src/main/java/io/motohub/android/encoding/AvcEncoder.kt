@@ -108,7 +108,7 @@ class AvcEncoder(
     private var recoverySyncRunCount = 0
     private var recoverySyncRunStartedNanos = 0L
     private var recoverySyncLastLogNanos = 0L
-    private var nextFrameDeadlineNanos = 0L
+    @Volatile private var nextFrameDeadlineNanos = 0L
     var inputSurface: Surface? = null
         private set
 
@@ -315,8 +315,8 @@ class AvcEncoder(
             //    2026-08-20). 10 fps also stays under AdaptiveVideoController.MIN_FRAME_RATE,
             //    so the repeat can never outpace the frame cap.
             //
-            //  - all-intra: every frame is a full IDR, and shouldForwardFrame lets them all
-            //    through because they are all keyframes. A 100 ms repeat would mean 10 IDRs a
+            //  - all-intra: every frame is a full IDR, and at full frame cap shouldForwardFrame
+            //    lets them all through. A 100 ms repeat would mean 10 IDRs a
             //    second of an unchanged picture - the rate controller holds the bitrate, so
             //    each IDR just gets a ninth of the bits and the still image gets worse, at
             //    nine times the encoding work. All-intra also tolerates arbitrary frame loss
@@ -468,6 +468,9 @@ class AvcEncoder(
 
     fun requestSyncFrame(reason: String) {
         val activeCodec = codec ?: return
+        // The next frame goes out whatever the cap says: after a reconnect the T-Box decoder needs
+        // a keyframe immediately or the resumed stream can remain black.
+        nextFrameDeadlineNanos = 0L
         applySyncFrameRequest(activeCodec)
             .onSuccess {
                 ProjectionEventLog.record("ENCODER", "Requested AVC sync frame: $reason.")
@@ -545,7 +548,7 @@ class AvcEncoder(
                                             "Cached AVC codec configuration (${sample.size} bytes)."
                                         )
                                     }
-                                    if (accessUnit != null && shouldForwardFrame(isKeyFrame)) {
+                                    if (accessUnit != null && shouldForwardFrame()) {
                                         if (accessUnitAssembler.prependedCodecConfig) {
                                             // Once per session, then counted. On an all-intra
                                             // stream every frame is a keyframe, so this fired
@@ -672,23 +675,20 @@ class AvcEncoder(
         codec = null
     }
 
-    private fun shouldForwardFrame(isKeyFrame: Boolean): Boolean {
+    private fun shouldForwardFrame(): Boolean {
         // GOP streams must forward every frame: dropping a P-frame corrupts the decode until
-        // the next keyframe. Their frame pacing happens at the input surface instead, via the
-        // frame-cap listener (dashboard renderer / AA compositor).
-        if (streamKeyframeIntervalSeconds > 0) return true
-        // Never pace out a sync frame: after a reconnect the T-Box decoder needs the next keyframe
-        // immediately or the resumed stream can remain black until the next codec refresh.
-        if (isKeyFrame) {
-            nextFrameDeadlineNanos = System.nanoTime() +
-                1_000_000_000L / frameCap.coerceIn(1, profile.frameRate)
-            return true
-        }
+        // the next keyframe. A stream with a frame-cap listener (dashboard renderer / AA
+        // compositor) is already paced at its input surface and must not be paced twice.
+        if (streamKeyframeIntervalSeconds > 0 || frameCapListener != null) return true
+        // What is left is all-intra mirroring: every frame is a keyframe that decodes on its own,
+        // so keyframes are paced like any other.
         val cap = frameCap.coerceIn(1, profile.frameRate)
         if (cap >= profile.frameRate) return true
-        val now = System.nanoTime()
-        if (now < nextFrameDeadlineNanos) return false
-        nextFrameDeadlineNanos = now + 1_000_000_000L / cap
+        nextFrameDeadlineNanos = nextFrameDeadline(
+            nowNanos = System.nanoTime(),
+            deadlineNanos = nextFrameDeadlineNanos,
+            intervalNanos = 1_000_000_000L / cap
+        ) ?: return false
         return true
     }
 
@@ -876,6 +876,20 @@ internal const val ALL_INTRA_REPEAT_FRAME_AFTER_US = 900_000L
 internal fun repeatFrameAfterUs(effectiveKeyframeIntervalSeconds: Int): Long =
     if (effectiveKeyframeIntervalSeconds > 0) GOP_REPEAT_FRAME_AFTER_US
     else ALL_INTRA_REPEAT_FRAME_AFTER_US
+
+private const val FRAME_PACING_SLACK_NANOS = 2_000_000L
+
+/**
+ * The deadline that follows a frame forwarded at [nowNanos], or null when the frame is early and
+ * must be dropped. It advances from the slot, not from now, so the cap holds on average: restarting
+ * from now would turn a 30 fps source capped to 20 into 15. A source that fell a whole interval
+ * behind restarts the schedule instead of bursting.
+ */
+internal fun nextFrameDeadline(nowNanos: Long, deadlineNanos: Long, intervalNanos: Long): Long? {
+    if (nowNanos + FRAME_PACING_SLACK_NANOS < deadlineNanos) return null
+    val next = deadlineNanos + intervalNanos
+    return if (next > nowNanos) next else nowNanos + intervalNanos
+}
 
 private const val AVC_NAL_IDR = 5
 private const val AVC_NAL_SPS = 7
