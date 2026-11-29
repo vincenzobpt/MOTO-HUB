@@ -1002,6 +1002,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
                     }
                     TBoxEvent.VideoStreamStart -> {
                         videoStreamStartRequested.set(true)
+                        adaptiveVideoController.onStreamStarted(encoder)
                         encoder?.requestSyncFrame("TFT consumer requested Android Auto video")
                     }
                     is TBoxEvent.Touch -> touchFilter?.onTouch(event)
@@ -1160,7 +1161,9 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
                 delay(WATCHDOG_TICK_MS)
                 adaptiveVideoController.onTick(
                     encoder = encoder,
-                    linkDown = transportUnavailable.get() || recoveryRequested.get()
+                    linkDown = !videoStreamStartRequested.get() ||
+                        transportUnavailable.get() ||
+                        recoveryRequested.get()
                 )
                 if (!MotoHubSettings.autoRecovery(this@AndroidAutoSessionService) ||
                     AndroidAutoRuntime.state.value !is AndroidAutoRuntimeState.Streaming ||
@@ -1492,6 +1495,8 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         encoder = null
         jpegSource?.stop()
         jpegSource = null
+        adaptiveVideoController.reset()
+        videoStreamStartRequested.set(false)
         tBoxTouchTransform = null
         releaseWakeLock()
         streamingLocks.release()

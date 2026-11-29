@@ -665,6 +665,38 @@ enum class TBoxModelProfile(
         announcesMirrorState = true
     ),
     /**
+     * QJMotor SRT 900 SX: 800x480 landscape non-touch TFT running Carbit's white-label EasyConn
+     * stack (`flavor 51`, `channel 37501`, `HUName SSDQ01-*`, `package_name linux_no_package`,
+     * `sdkVersion 0.9.21.1`, `supportFunction 128`, `supportExtendProtocol=0`).
+     *
+     * Field diagnostics (Ulefone Armor X16 Pro / Android 16 / `c2.mtk.avc.encoder`, SSID
+     * `qj-5G-e4d8`) confirmed the dash renders H.264 over plain video framing (`ext=0`), handles
+     * `QUERY_TIME` natively, and has no touchscreen (`supportScreenTouch=false`). Under [GENERIC]
+     * the session ran 30 fps all-intra (because MediaTek lacks intra-refresh), causing the dash's
+     * poll loop to fall behind (100+ frames discarded) and sawtooth between 19 and 25 fps.
+     *
+     * Encoding a plain 1s-IDR GOP ([encoderPlainGopWithoutIntraRefresh] = true so codecs without
+     * intra-refresh do not silently degrade back to all-intra) at 24 fps / 2 Mbps matches the
+     * dash's decode and polling cadence without overflowing the P2P video queue.
+     */
+    QJ_SRT_900_SX(
+        key = "qj_srt_900_sx",
+        displayName = "QJMotor SRT 900 SX",
+        modelIds = setOf("37501"),
+        mapTilesRequireCellular = true,
+        supportsScreenTouch = false,
+        defaultAndroidAutoPreset = AndroidAutoVideoPreset.LANDSCAPE_800X480,
+        fallbackTBoxVideoArea = TBoxEvent.VideoArea(800, 480),
+        requiresSockAuth = false,
+        advertisedSupportFunction = 128,
+        allowsPlainVideoFraming = true,
+        requiresProactivePxcHeartbeat = true,
+        encoderKeyframeIntervalSeconds = 1,
+        encoderFrameRate = 24,
+        encoderBitRate = 2_000_000,
+        encoderPlainGopWithoutIntraRefresh = true
+    ),
+    /**
      * KOVE 800X (and, until they earn their own profiles, other ThinkerRide-family dashes): a
      * 600x1024 portrait TFT paired over BLE, reached through [TBoxTransportFamily.THINKERRIDE].
      * The ThinkerRide protocol never reports a panel size — the phone declares the stream
@@ -1254,6 +1286,19 @@ enum class TBoxModelProfile(
                 // that several other brands ship too, and scoring on them would put a Voge and
                 // two rebadges on a 10 fps stream meant for one QJ - see the profile's own note.
                 QJ_SRK921_RR -> 0
+                QJ_SRT_900_SX -> {
+                    // Identified by its own HUName prefix (SSDQ01-) or channel (37501) on
+                    // Carbit's flavor 51 stack. Generic signals (flavor 51, linux_no_package,
+                    // supportFunction=128) are shared across Voge, Benelli and other QJ dashes
+                    // and must never establish a match on their own.
+                    val hu = capabilities.huName?.trim().orEmpty()
+                    val ch = capabilities.channel?.trim().orEmpty()
+                    var points = 0
+                    if (hu.startsWith("SSDQ01-", ignoreCase = true)) points += 4
+                    if (ch == "37501") points += 4
+                    if (points > 0 && carbitLicensed) points += 1
+                    points
+                }
                 // ThinkerRide dashes never produce CLIENT_INFO (an EasyConn concept), so scoring
                 // has nothing to say; they resolve by the QR's pseudo modelId or a manual pin.
                 KOVE_800X -> 0

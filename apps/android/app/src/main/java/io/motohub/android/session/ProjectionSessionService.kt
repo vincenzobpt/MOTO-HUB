@@ -439,7 +439,9 @@ class ProjectionSessionService : Service() {
                     delay(ADAPTIVE_TICK_MS)
                     adaptiveVideoController.onTick(
                         encoder = encoder,
-                        linkDown = transportUnavailable.get() || recoveryRequested.get()
+                        linkDown = !videoStreamStartRequested.get() ||
+                            transportUnavailable.get() ||
+                            recoveryRequested.get()
                     )
                 }
             }
@@ -542,6 +544,7 @@ class ProjectionSessionService : Service() {
         networkEventsJob = null
         p2pGroupWatcher?.close()
         p2pGroupWatcher = null
+        videoStreamStartRequested.set(false)
         previousHandle.transport.stop()
         // Kept, not dropped: the recovery below reuses this very link, and on Wi-Fi Direct
         // releasing the group here is what made the rejoin impossible (see the retained-link
@@ -589,6 +592,7 @@ class ProjectionSessionService : Service() {
                     }
                     TBoxEvent.VideoStreamStart -> {
                         videoStreamStartRequested.set(true)
+                        adaptiveVideoController.onStreamStarted(encoder)
                         encoder?.requestSyncFrame("TFT consumer requested mirroring video")
                     }
                     is TBoxEvent.Warning -> ProjectionEventLog.record("T-BOX", event.message)
@@ -638,6 +642,7 @@ class ProjectionSessionService : Service() {
         recoveryJob?.cancel()
         recoveryJob = null
         recoveryRequested.set(false)
+        videoStreamStartRequested.set(false)
         mainHandler.removeCallbacks(autoDimRunnable)
         displayDimmer.restore()
         streamingLocks.release()

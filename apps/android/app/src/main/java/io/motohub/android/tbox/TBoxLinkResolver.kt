@@ -369,6 +369,25 @@ object TBoxLinkResolver {
      * a hotspot that is never going to be there.
      */
     private const val AP_FALLBACKS_BEFORE_REWRITE = 2
+    private val fallbackTracker = AccessPointFallbackTracker(AP_FALLBACKS_BEFORE_REWRITE)
+
+    private class SharedPreferencesFallbackStreakStore(
+        context: Context
+    ) : FallbackStreakStore {
+        private val preferences = context.applicationContext
+            .getSharedPreferences(FALLBACK_PREFERENCES, Context.MODE_PRIVATE)
+
+        override fun read(profileId: String): Int =
+            preferences.getInt(FALLBACK_KEY_PREFIX + profileId, 0)
+
+        override fun write(profileId: String, streak: Int) {
+            preferences.edit().putInt(FALLBACK_KEY_PREFIX + profileId, streak).apply()
+        }
+
+        override fun clear(profileId: String) {
+            preferences.edit().remove(FALLBACK_KEY_PREFIX + profileId).apply()
+        }
+    }
 
     /**
      * There is nothing to connect *to* in hotspot mode - the rider has already turned tethering on
@@ -583,50 +602,52 @@ object TBoxLinkResolver {
      * read when a connect starts, and this connect has already made its choice.
      */
     private fun noteAccessPointFallback(context: Context, profile: MotorcycleProfile) {
-        val preferences = context.applicationContext
-            .getSharedPreferences(FALLBACK_PREFERENCES, Context.MODE_PRIVATE)
-        val key = FALLBACK_KEY_PREFIX + profile.id
-        val streak = preferences.getInt(key, 0) + 1
-        if (streak < AP_FALLBACKS_BEFORE_REWRITE) {
-            preferences.edit().putInt(key, streak).apply()
-            ProjectionEventLog.record(
-                "NETWORK",
-                "${profile.ssid} answered on its access point while saved as \"My phone hosts " +
-                    "the hotspot\" ($streak of $AP_FALLBACKS_BEFORE_REWRITE in a row). One more " +
-                    "and MOTO-HUB will correct the saved mode by itself."
+        val store = SharedPreferencesFallbackStreakStore(context)
+        when (
+            val outcome = fallbackTracker.recordSuccess(
+                profileId = profile.id,
+                store = store,
+                persistCorrection = {
+                    val corrected = profile.copy(connectionMode = TBoxConnectionMode.AUTO)
+                    MotorcycleProfileStore(context)
+                        .save(corrected, makeActive = false)
+                        .exceptionOrNull()
+                }
             )
-            return
+        ) {
+            is AccessPointFallbackOutcome.Counted -> {
+                ProjectionEventLog.record(
+                    "NETWORK",
+                    "${profile.ssid} answered on its access point while saved as \"My phone hosts " +
+                        "the hotspot\" (${outcome.streak} of ${outcome.threshold} in a row). One more " +
+                        "and MOTO-HUB will correct the saved mode by itself."
+                )
+            }
+            AccessPointFallbackOutcome.RewriteInProgress -> Unit
+            is AccessPointFallbackOutcome.RewriteFailed -> {
+                // Left counting: a storage failure is not a reason to stop believing the evidence,
+                // and the next successful join tries the same correction again.
+                ProjectionEventLog.warning(
+                    "NETWORK",
+                    "Could not correct the saved connection mode for ${profile.ssid}: " +
+                        outcome.error.message
+                )
+            }
+            AccessPointFallbackOutcome.RewriteSucceeded -> {
+                ProjectionEventLog.record(
+                    "NETWORK",
+                    "${profile.ssid} has now been reached on its own access point " +
+                        "$AP_FALLBACKS_BEFORE_REWRITE times in a row while saved as \"My phone hosts " +
+                        "the hotspot\". Correcting the saved mode to Auto, so future connections stop " +
+                        "looking for a hotspot first."
+                )
+            }
         }
-        val corrected = profile.copy(connectionMode = TBoxConnectionMode.AUTO)
-        val failure = MotorcycleProfileStore(context)
-            .save(corrected, makeActive = false)
-            .exceptionOrNull()
-        if (failure != null) {
-            // Left counting: a storage failure is not a reason to stop believing the evidence,
-            // and the next successful join tries the same correction again.
-            ProjectionEventLog.warning(
-                "NETWORK",
-                "Could not correct the saved connection mode for ${profile.ssid}: ${failure.message}"
-            )
-            return
-        }
-        preferences.edit().remove(key).apply()
-        ProjectionEventLog.record(
-            "NETWORK",
-            "${profile.ssid} has now been reached on its own access point " +
-                "$AP_FALLBACKS_BEFORE_REWRITE times in a row while saved as \"My phone hosts " +
-                "the hotspot\". Correcting the saved mode to Auto, so future connections stop " +
-                "looking for a hotspot first."
-        )
     }
 
     /** One failed access-point join ends the streak: only consecutive wins are evidence. */
     private fun forgetAccessPointFallback(context: Context, profile: MotorcycleProfile) {
-        context.applicationContext
-            .getSharedPreferences(FALLBACK_PREFERENCES, Context.MODE_PRIVATE)
-            .edit()
-            .remove(FALLBACK_KEY_PREFIX + profile.id)
-            .apply()
+        fallbackTracker.recordFailure(profile.id, SharedPreferencesFallbackStreakStore(context))
     }
 
     /** Moved to [TBoxHotspotScan.addressesInUse], which the Bluetooth setup path needs as well. */
@@ -713,3 +734,78 @@ internal fun accessPointEvidence(
         broadcasting == true -> AccessPointEvidence.SCAN_SIGHTING
         else -> AccessPointEvidence.NONE
     }
+
+internal interface FallbackStreakStore {
+    fun read(profileId: String): Int
+    fun write(profileId: String, streak: Int)
+    fun clear(profileId: String)
+}
+
+internal sealed interface AccessPointFallbackOutcome {
+    data class Counted(val streak: Int, val threshold: Int) : AccessPointFallbackOutcome
+    data object RewriteInProgress : AccessPointFallbackOutcome
+    data object RewriteSucceeded : AccessPointFallbackOutcome
+    data class RewriteFailed(val error: Throwable) : AccessPointFallbackOutcome
+}
+
+/**
+ * Thread-safe streak counter for [TBoxLinkResolver]'s access-point fallback rewrite rule.
+ *
+ * Keeps read-modify-write and failure resets atomic under one lock, releases the lock before
+ * [persistCorrection] performs disk I/O, prevents duplicate concurrent rewrites for the same
+ * profile, and clears the streak ONLY after persistence succeeds so storage failures retry on the
+ * next successful join.
+ */
+internal class AccessPointFallbackTracker(
+    private val threshold: Int = 2
+) {
+    init {
+        require(threshold >= 1) { "threshold must be >= 1" }
+    }
+
+    private val lock = Any()
+    private val inFlightRewrites = mutableSetOf<String>()
+
+    fun recordSuccess(
+        profileId: String,
+        store: FallbackStreakStore,
+        persistCorrection: () -> Throwable?
+    ): AccessPointFallbackOutcome {
+        synchronized(lock) {
+            if (profileId in inFlightRewrites) {
+                return AccessPointFallbackOutcome.RewriteInProgress
+            }
+            val next = store.read(profileId) + 1
+            store.write(profileId, next)
+            if (next < threshold) {
+                return AccessPointFallbackOutcome.Counted(next, threshold)
+            }
+            inFlightRewrites += profileId
+        }
+
+        var succeeded = false
+        val failure: Throwable?
+        try {
+            failure = persistCorrection()
+            succeeded = (failure == null)
+        } finally {
+            synchronized(lock) {
+                if (succeeded) {
+                    store.clear(profileId)
+                }
+                inFlightRewrites -= profileId
+            }
+        }
+        return if (failure != null) {
+            AccessPointFallbackOutcome.RewriteFailed(failure)
+        } else {
+            AccessPointFallbackOutcome.RewriteSucceeded
+        }
+    }
+
+    fun recordFailure(profileId: String, store: FallbackStreakStore) {
+        synchronized(lock) {
+            store.clear(profileId)
+        }
+    }
+}

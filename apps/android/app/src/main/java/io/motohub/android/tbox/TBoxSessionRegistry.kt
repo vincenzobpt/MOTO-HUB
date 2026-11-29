@@ -85,8 +85,36 @@ internal class RecoveryLinkHolder {
     }
 }
 
-object TBoxSessionRegistry {
-    private var activeHandle: TBoxSessionHandle? = null
+internal enum class ClaimOutcome {
+    NO_ACTIVE_SESSION,
+    CLAIMED,
+    ALREADY_CLAIMED
+}
+
+internal data class ClearOutcome<H : Any>(
+    val clearedHandle: H?,
+    val linkToDisconnect: TBoxLink?,
+    val unclaimedRecoveryLink: TBoxLink?
+)
+
+internal sealed interface ReleaseAndClearOutcome<out H : Any> {
+    data object StaleHandle : ReleaseAndClearOutcome<Nothing>
+    data class NoActiveSession(val unclaimedRecoveryLink: TBoxLink?) : ReleaseAndClearOutcome<Nothing>
+    data class KeptAlive(val remainingConsumers: String) : ReleaseAndClearOutcome<Nothing>
+    data class Cleared<H : Any>(val clearOutcome: ClearOutcome<H>) : ReleaseAndClearOutcome<H>
+}
+
+/**
+ * Pure JVM state machine for [TBoxSessionRegistry]: owns the active handle, consumer refcount,
+ * lifetime consumer history ([everClaimed]), and retained recovery link without touching Android
+ * Context, ConnectivityManager, or logging.
+ *
+ * Separating state transitions from side effects lets unit tests verify stale-handle guards,
+ * recovery handover, and session isolation directly on the real production logic with isolated
+ * instances instead of mutating a process-wide singleton or weakening production constructors.
+ */
+internal class SessionRegistryState<H : Any> {
+    private var activeHandle: H? = null
     private val consumers = SessionConsumers()
     private val recoveryLink = RecoveryLinkHolder()
     /**
@@ -98,11 +126,108 @@ object TBoxSessionRegistry {
     private val consumersSeen = linkedSetOf<String>()
 
     @Synchronized
-    fun install(handle: TBoxSessionHandle) {
+    fun install(handle: H) {
         activeHandle = handle
         recoveryLink.handOver()
         consumers.clear()
         consumersSeen.clear()
+    }
+
+    @Synchronized
+    fun current(): H? = activeHandle
+
+    @Synchronized
+    fun activeConsumers(): String = if (activeHandle == null) "" else consumers.describe()
+
+    @Synchronized
+    fun activeConsumersOtherThan(consumer: String): String =
+        if (activeHandle == null) "" else consumers.describeOthers(consumer)
+
+    @Synchronized
+    fun claim(consumer: String): ClaimOutcome {
+        if (activeHandle == null) return ClaimOutcome.NO_ACTIVE_SESSION
+        consumersSeen += consumer
+        return if (consumers.claim(consumer)) {
+            ClaimOutcome.CLAIMED
+        } else {
+            ClaimOutcome.ALREADY_CLAIMED
+        }
+    }
+
+    @Synchronized
+    fun everClaimed(consumer: String): Boolean = consumer in consumersSeen
+
+    @Synchronized
+    fun release(consumer: String) {
+        consumers.release(consumer)
+    }
+
+    @Synchronized
+    fun releaseAndClear(
+        consumer: String,
+        handle: H? = null,
+        linkOf: (H) -> TBoxLink
+    ): ReleaseAndClearOutcome<H> {
+        // Validate BEFORE modifying consumer state: a stale handle must never burn an active
+        // consumer off the current session.
+        if (handle != null && activeHandle !== handle) {
+            return ReleaseAndClearOutcome.StaleHandle
+        }
+        if (activeHandle == null) {
+            return ReleaseAndClearOutcome.NoActiveSession(recoveryLink.takeUnclaimed())
+        }
+        val wasLast = consumers.releaseIsLast(consumer)
+        if (!wasLast) {
+            return ReleaseAndClearOutcome.KeptAlive(consumers.describe())
+        }
+        return ReleaseAndClearOutcome.Cleared(
+            clear(handle = handle, retainLinkForRecovery = false, linkOf = linkOf)
+        )
+    }
+
+    @Synchronized
+    fun clear(
+        handle: H? = null,
+        retainLinkForRecovery: Boolean = false,
+        linkOf: (H) -> TBoxLink
+    ): ClearOutcome<H> {
+        var clearedHandle: H? = null
+        var linkToDisconnect: TBoxLink? = null
+        if (handle == null || activeHandle === handle) {
+            val previous = activeHandle
+            activeHandle = null
+            consumers.clear()
+            // consumersSeen is intentionally preserved across clear() until the next install():
+            // RideDaemonTransport.fileLadderVerdict() reads everClaimed() during teardown.
+            if (previous != null) {
+                clearedHandle = previous
+                val link = linkOf(previous)
+                if (retainLinkForRecovery) {
+                    recoveryLink.retain(link)
+                } else {
+                    linkToDisconnect = link
+                }
+            }
+        }
+        val unclaimedRecoveryLink = if (!retainLinkForRecovery) {
+            recoveryLink.takeUnclaimed()
+        } else {
+            null
+        }
+        return ClearOutcome(
+            clearedHandle = clearedHandle,
+            linkToDisconnect = linkToDisconnect,
+            unclaimedRecoveryLink = unclaimedRecoveryLink
+        )
+    }
+}
+
+object TBoxSessionRegistry {
+    private val state = SessionRegistryState<TBoxSessionHandle>()
+
+    @Synchronized
+    fun install(handle: TBoxSessionHandle) {
+        state.install(handle)
         // The installed session holds its own interest in the shared network connector, released
         // in [clear]. This - not a skipped disconnect in whoever created the connector - is what
         // keeps the Wi-Fi request alive when the connecting ViewModel dies under a running
@@ -128,14 +253,14 @@ object TBoxSessionRegistry {
     }
 
     @Synchronized
-    fun current(): TBoxSessionHandle? = activeHandle
+    fun current(): TBoxSessionHandle? = state.current()
 
     /**
      * Who is using the active session right now, for a caller deciding whether it may take the
      * radio. Empty when nobody holds it - including when there is no session at all.
      */
     @Synchronized
-    fun activeConsumers(): String = if (activeHandle == null) "" else consumers.describe()
+    fun activeConsumers(): String = state.activeConsumers()
 
     /**
      * The same answer as [activeConsumers], minus [consumer] itself - for a caller asking "is
@@ -147,27 +272,27 @@ object TBoxSessionRegistry {
      */
     @Synchronized
     fun activeConsumersOtherThan(consumer: String): String =
-        if (activeHandle == null) "" else consumers.describeOthers(consumer)
+        state.activeConsumersOtherThan(consumer)
 
     /** Registers [consumer] as a user of the active session. No-op when there is none. */
     @Synchronized
-    fun claim(consumer: String): Boolean {
-        if (activeHandle == null) return false
-        consumersSeen += consumer
-        if (consumers.claim(consumer)) {
+    fun claim(consumer: String): Boolean = when (state.claim(consumer)) {
+        ClaimOutcome.NO_ACTIVE_SESSION -> false
+        ClaimOutcome.CLAIMED -> {
             ProjectionEventLog.debug("SESSION", "T-Box session claimed by $consumer.")
+            true
         }
-        return true
+        ClaimOutcome.ALREADY_CLAIMED -> true
     }
 
     /** True when [consumer] held the running session at any point, even if it has since let go. */
     @Synchronized
-    fun everClaimed(consumer: String): Boolean = consumer in consumersSeen
+    fun everClaimed(consumer: String): Boolean = state.everClaimed(consumer)
 
     /** Drops [consumer]'s claim without touching the session itself. */
     @Synchronized
     fun release(consumer: String) {
-        consumers.release(consumer)
+        state.release(consumer)
     }
 
     /**
@@ -178,25 +303,27 @@ object TBoxSessionRegistry {
      *   the caller must leave the transport alone.
      */
     @Synchronized
-    fun releaseAndClear(consumer: String, handle: TBoxSessionHandle? = null): Boolean {
-        val wasLast = consumers.releaseIsLast(consumer)
-        if (handle != null && activeHandle !== handle) return false
-        if (activeHandle == null) {
-            // No session left, and this mode is done with it: a link some recovery kept has now
-            // outlived the recovery that kept it, and this is the last moment anyone will look.
-            releaseRetainedRecoveryLink()
-            return false
+    fun releaseAndClear(consumer: String, handle: TBoxSessionHandle? = null): Boolean =
+        when (val outcome = state.releaseAndClear(consumer, handle, TBoxSessionHandle::link)) {
+            ReleaseAndClearOutcome.StaleHandle -> false
+            is ReleaseAndClearOutcome.NoActiveSession -> {
+                // No session left, and this mode is done with it: a link some recovery kept has now
+                // outlived the recovery that kept it, and this is the last moment anyone will look.
+                releaseRetainedRecoveryLink(outcome.unclaimedRecoveryLink)
+                false
+            }
+            is ReleaseAndClearOutcome.KeptAlive -> {
+                ProjectionEventLog.record(
+                    "SESSION",
+                    "T-Box session kept after $consumer stopped: still used by ${outcome.remainingConsumers}."
+                )
+                false
+            }
+            is ReleaseAndClearOutcome.Cleared -> {
+                applyClearSideEffects(outcome.clearOutcome, retainLinkForRecovery = false)
+                true
+            }
         }
-        if (!wasLast) {
-            ProjectionEventLog.record(
-                "SESSION",
-                "T-Box session kept after $consumer stopped: still used by ${consumers.describe()}."
-            )
-            return false
-        }
-        clear(handle)
-        return true
-    }
 
     /**
      * Unconditional teardown, for an explicit rider disconnect. Mode teardowns must use
@@ -209,39 +336,38 @@ object TBoxSessionRegistry {
      */
     @Synchronized
     fun clear(handle: TBoxSessionHandle? = null, retainLinkForRecovery: Boolean = false) {
-        if (handle == null || activeHandle === handle) {
-            val previous = activeHandle
-            activeHandle = null
-            consumers.clear()
-            if (previous != null) {
+        val outcome = state.clear(handle, retainLinkForRecovery, TBoxSessionHandle::link)
+        applyClearSideEffects(outcome, retainLinkForRecovery)
+    }
+
+    private fun applyClearSideEffects(
+        outcome: ClearOutcome<TBoxSessionHandle>,
+        retainLinkForRecovery: Boolean
+    ) {
+        if (outcome.clearedHandle != null) {
+            outcome.linkToDisconnect?.disconnect()
+            // Registry monitor -> connector-owner lock, never the reverse; see the ordering
+            // note on TBoxNetworkConnectors. The session's interest goes with the session:
+            // when it was the last one, this is the release that actually drops the Wi-Fi
+            // request - previously nothing here touched the connector, and a cleared
+            // session's request could keep hunting for three more minutes.
+            TBoxNetworkConnectors.releaseSession()
+            ProjectionEventLog.record(
+                "SESSION",
                 if (retainLinkForRecovery) {
-                    recoveryLink.retain(previous.link)
+                    "T-Box registry cleared for a recovery; the network link is kept."
                 } else {
-                    previous.link.disconnect()
+                    "T-Box registry cleared."
                 }
-                // Registry monitor -> connector-owner lock, never the reverse; see the ordering
-                // note on TBoxNetworkConnectors. The session's interest goes with the session:
-                // when it was the last one, this is the release that actually drops the Wi-Fi
-                // request - previously nothing here touched the connector, and a cleared
-                // session's request could keep hunting for three more minutes.
-                TBoxNetworkConnectors.releaseSession()
-                ProjectionEventLog.record(
-                    "SESSION",
-                    if (retainLinkForRecovery) {
-                        "T-Box registry cleared for a recovery; the network link is kept."
-                    } else {
-                        "T-Box registry cleared."
-                    }
-                )
-            }
+            )
         }
         // A recovery that never reached its install leaves the link with nobody to own it; the
         // first teardown that is not itself a recovery is where it goes back.
-        if (!retainLinkForRecovery) releaseRetainedRecoveryLink()
+        releaseRetainedRecoveryLink(outcome.unclaimedRecoveryLink)
     }
 
-    private fun releaseRetainedRecoveryLink() {
-        val link = recoveryLink.takeUnclaimed() ?: return
+    private fun releaseRetainedRecoveryLink(link: TBoxLink?) {
+        if (link == null) return
         link.disconnect()
         ProjectionEventLog.record(
             "SESSION",

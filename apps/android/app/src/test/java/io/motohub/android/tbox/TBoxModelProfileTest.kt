@@ -382,6 +382,7 @@ class TBoxModelProfileTest {
                 TBoxModelProfile.ZONTES_350E_TEST,
                 TBoxModelProfile.VOGE_TEST,
                 TBoxModelProfile.QJ_SRK921_RR,
+                TBoxModelProfile.QJ_SRT_900_SX,
                 TBoxModelProfile.GENERIC
             ),
             opted
@@ -659,5 +660,85 @@ class TBoxModelProfileTest {
         )
         assertEquals(TBoxModelProfile.CFMOTO_800NK, TBoxModelProfile.resolve("unknown", crcp))
         assertEquals(true, TBoxModelProfile.hasValidatedAndroidAutoPreset("unknown", crcp))
+    }
+
+    /**
+     * Exact CLIENT_INFO fields captured on a QJMotor SRT 900 SX (SSID `qj-5G-e4d8`, Carbit
+     * flavor 51, channel 37501, HUName `SSDQ01-0120`, 800x480 landscape non-touch TFT).
+     */
+    private fun qjSrt900SxCapabilities(
+        huName: String? = "SSDQ01-0120",
+        channel: String? = "37501",
+        flavor: String? = "51"
+    ) = TBoxCapabilities(
+        huName = huName,
+        packageName = "linux_no_package",
+        pxcVersion = "1.0.2",
+        sdkVersion = "0.9.21.1",
+        versionName = "1.0.0",
+        versionCode = "0",
+        dpi = 0,
+        dpiEnabled = false,
+        productType = 3,
+        screenType = 1,
+        transportType = 2,
+        supportFunction = 128,
+        screenTouch = false,
+        screenMirroring = true,
+        mirrorReconnect = true,
+        landscapeAdaptive = true,
+        hid = true,
+        thirdPartyApps = true,
+        flavor = flavor,
+        channel = channel
+    )
+
+    @Test
+    fun `recognizes QJMotor SRT 900 SX by modelId and by CLIENT_INFO without modelId`() {
+        val caps = qjSrt900SxCapabilities()
+        assertEquals(TBoxModelProfile.QJ_SRT_900_SX, TBoxModelProfile.fromModelId("37501"))
+        assertEquals(TBoxModelProfile.QJ_SRT_900_SX, TBoxModelProfile.resolve("37501", caps))
+        assertEquals(TBoxModelProfile.QJ_SRT_900_SX, TBoxModelProfile.resolve(null, caps))
+        assertEquals(true, TBoxModelProfile.hasValidatedAndroidAutoPreset(null, caps))
+        // HUName prefix alone (case-insensitive) identifies the dash even if channel is absent.
+        assertEquals(
+            TBoxModelProfile.QJ_SRT_900_SX,
+            TBoxModelProfile.resolve(null, qjSrt900SxCapabilities(huName = "ssdq01-0120", channel = null))
+        )
+    }
+
+    @Test
+    fun `QJMotor SRT 900 SX profile encodes plain 1s-IDR GOP at 24fps 2Mbps on 800x480 non-touch`() {
+        val profile = TBoxModelProfile.QJ_SRT_900_SX
+        assertEquals(false, profile.supportsScreenTouch)
+        assertEquals(128, profile.advertisedSupportFunction)
+        assertEquals(true, profile.allowsPlainVideoFraming)
+        assertEquals(true, profile.requiresProactivePxcHeartbeat)
+        assertEquals(false, profile.requiresSockAuth)
+        assertEquals(1, profile.encoderKeyframeIntervalSeconds)
+        assertEquals(true, profile.encoderPlainGopWithoutIntraRefresh)
+        assertEquals(24, profile.encoderFrameRate)
+        assertEquals(2_000_000, profile.encoderBitRate)
+        assertEquals(TBoxEvent.VideoArea(800, 480), profile.fallbackTBoxVideoArea)
+        assertEquals(
+            io.motohub.android.androidauto.AndroidAutoVideoPreset.LANDSCAPE_800X480,
+            profile.defaultAndroidAutoPreset
+        )
+        assertEquals(ProfileOverride.QJ_SRT_900_SX, ProfileOverride.byKey("qj_srt_900_sx"))
+        assertEquals(TBoxModelProfile.QJ_SRT_900_SX, ProfileOverride.QJ_SRT_900_SX.resolve())
+        assertFalse(ProfileOverride.QJ_SRT_900_SX.experimental)
+        assertTrue(ProfileOverride.QJ_SRT_900_SX.riderSelectable)
+    }
+
+    @Test
+    fun `QJMotor SRT 900 SX never claims other Carbit flavor-51 dashboards`() {
+        val genericCarbit = qjSrt900SxCapabilities(huName = "OTHER-0001", channel = "37504")
+        assertNotEquals(TBoxModelProfile.QJ_SRT_900_SX, TBoxModelProfile.resolve(null, genericCarbit))
+        assertNotEquals(TBoxModelProfile.QJ_SRT_900_SX, TBoxModelProfile.resolve("37504", genericCarbit))
+        assertEquals(TBoxModelProfile.GENERIC, TBoxModelProfile.resolve(null, benelliTrk702x))
+        assertEquals(
+            TBoxModelProfile.QJ_SRK921_RR,
+            TBoxModelProfile.resolve("37303", qjSrt900SxCapabilities(huName = "OTHER-921", channel = "37303"))
+        )
     }
 }

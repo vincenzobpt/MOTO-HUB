@@ -150,4 +150,96 @@ class AdaptiveVideoPolicyTest {
         assertEquals(11, AdaptiveVideoPolicy.nextPullRateCap(10, 30, null, lostFrames = 0, cleanStreak = streak))
         assertNull(AdaptiveVideoPolicy.nextPullRateCap(29, 30, null, lostFrames = 0, cleanStreak = streak))
     }
+
+    @Test
+    fun `startup losses before STREAM_START are absorbed instead of slashing bitrate on tick one`() {
+        // Reproduces the QJMotor SRT 900 SX startup timeline: encoder starts on saved-area timeout
+        // at +10s, drops 65 frames while the dash video socket is still closed, STREAM_START
+        // arrives at +11.5s, and the first adaptive tick runs at +15s with zero post-start drops.
+        val state = AdaptiveVideoLinkState()
+        state.absorbLosses(totalLostFrames = 65L)
+
+        val result = state.onTick(
+            baseBitrate = 2_000_000,
+            ceilingFrameRate = 24,
+            thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+            totalLostFrames = 65L,
+            linkDown = false
+        )
+        requireNotNull(result)
+        val (lostThisTick, decision) = result
+        assertEquals(0, lostThisTick)
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, decision.linkFactor, 0.001f)
+        assertEquals(2_000_000, decision.bitrate)
+        assertEquals(24, decision.frameRate)
+    }
+
+    @Test
+    fun `ticks while waiting for STREAM_START or during recovery absorb drops without backoff`() {
+        val state = AdaptiveVideoLinkState()
+        // Tick 1 while dash has not sent STREAM_START yet (linkDown = true): 65 drops absorbed.
+        assertNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 65L,
+                linkDown = true
+            )
+        )
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, state.linkFactor, 0.001f)
+        assertEquals(65L, state.lastLostFrames)
+
+        // STREAM_START arrives after 5 more pre-start drops (70 total).
+        state.absorbLosses(totalLostFrames = 70L)
+
+        // Healthy tick after STREAM_START: stays at full quality.
+        val healthy = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 70L,
+                linkDown = false
+            )
+        )
+        assertEquals(0, healthy.first)
+        assertEquals(2_000_000, healthy.second.bitrate)
+        assertEquals(24, healthy.second.frameRate)
+
+        // Real congestion after STREAM_START (12 new drops -> 82 total) still triggers backoff.
+        val congested = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 82L,
+                linkDown = false
+            )
+        )
+        assertEquals(12, congested.first)
+        assertEquals(AdaptiveVideoPolicy.LINK_SHED, congested.second.linkFactor, 0.001f)
+        assertTrue(congested.second.bitrate < 2_000_000)
+        assertTrue(congested.second.frameRate < 24)
+
+        // Subsequent recovery outage absorbs 100 drops without shedding further.
+        assertNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 182L,
+                linkDown = true
+            )
+        )
+        assertEquals(AdaptiveVideoPolicy.LINK_SHED, state.linkFactor, 0.001f)
+        assertEquals(182L, state.lastLostFrames)
+
+        // reset() restores full link budget and zero baseline for the next session.
+        state.reset()
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, state.linkFactor, 0.001f)
+        assertEquals(0, state.cleanStreak)
+        assertNull(state.pullRateCap)
+        assertEquals(0L, state.lastLostFrames)
+    }
 }
