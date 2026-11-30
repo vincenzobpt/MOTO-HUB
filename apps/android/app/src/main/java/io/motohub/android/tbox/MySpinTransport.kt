@@ -143,8 +143,9 @@ class MySpinTransport : TBoxTransport {
     override suspend fun stop() {
         closeSession()
         link = null
-        // Every session end reaches here, on every bike; with no Ducati connected this is a no-op.
-        MySpinBluetoothLink.closeCurrent()
+        // Every session end reaches here, on every bike; with no Ducati connected this is a no-op. A standby link is
+        // not this session's: one that caught the dash between two recovery attempts is adopted by the next.
+        if (MySpinBluetoothLink.current?.standby != true) MySpinBluetoothLink.closeCurrent()
     }
 
     private fun closeSession() {

@@ -29,6 +29,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -95,6 +96,10 @@ internal class EcBtpNetLink(
 
     private val assembler = EcBtpNetProtocol.FrameAssembler()
 
+    /** Set once the dash has sent any frame of the exchange; see [DashAnsweredFailure]. */
+    @Volatile
+    private var dashSpoke = false
+
     @Volatile
     private var gatt: BluetoothGatt? = null
 
@@ -130,8 +135,22 @@ internal class EcBtpNetLink(
         val outcome = runCatching { runExchange(dashName) }
             .getOrElse { failure -> Result.failure(failure) }
         if (outcome.isFailure) close()
-        return outcome
+        val failure = outcome.exceptionOrNull()
+        // A cancel stays a cancel: the caller tells it apart by its type.
+        return if (failure != null && failure !is CancellationException && dashSpoke) {
+            Result.failure(DashAnsweredFailure(failure))
+        } else {
+            outcome
+        }
     }
+
+    /**
+     * The dash answered on Bluetooth and the exchange still failed. Not "no dash in range": a
+     * caller must not fall back to a network the dash was never told about (rider 8f15e4d6,
+     * 2026-11-05: the hotspot a recovery still held made Android refuse a new one, and the
+     * fallback spent 94s sweeping a network the dash had left).
+     */
+    class DashAnsweredFailure(cause: Throwable) : IllegalStateException(cause.message, cause)
 
     /**
      * Drives the exchange. Written as a sequence rather than a callback web on purpose: every step
@@ -175,6 +194,7 @@ internal class EcBtpNetLink(
                 )
             }
             val received = withTimeoutOrNull(remaining) { inbound.receiveCatching() } ?: continue
+            dashSpoke = true
             val frame = received.getOrNull() ?: run {
                 // The link dropped. If the network was already built and handed over, the dash may
                 // simply have stopped needing Bluetooth; the session continues over Wi-Fi.

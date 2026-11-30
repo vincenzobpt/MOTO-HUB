@@ -11,6 +11,7 @@ import io.motohub.android.data.MotorcycleProfileStore
 import io.motohub.android.session.MotorcycleProfile
 import io.motohub.android.session.ProjectionEventLog
 import io.motohub.android.session.TBoxConnectionMode
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import kotlin.coroutines.cancellation.CancellationException
@@ -66,6 +67,12 @@ object TBoxLinkResolver {
                 // Only ever a second chance: a profile the rider set to this mode by hand, on a
                 // phone with no hotspot up, still ends on the Bluetooth failure - hostedLink fails
                 // too, and its message is the one that names the missing hotspot.
+                if (bluetoothFailure is EcBtpNetLink.DashAnsweredFailure) throw bluetoothFailure
+                ProjectionEventLog.record(
+                    "NETWORK",
+                    "No dash answered over Bluetooth (${bluetoothFailure.message}); trying a network " +
+                        "this phone already hosts."
+                )
                 hostedLink(context).getOrElse { throw bluetoothFailure }
             }
         } else if (profile.connectionMode == TBoxConnectionMode.PHONE_HOTSPOT) {
@@ -149,21 +156,24 @@ object TBoxLinkResolver {
         networkConnector: TBoxNetworkConnector,
         profile: MotorcycleProfile,
         awaitNetworkMillis: Long,
-        currentLink: TBoxLink? = null
+        currentLink: TBoxLink? = null,
+        attempt: Int = 1
     ): TBoxLink {
         // A network the phone hosts is still there after a session-level failure: the hotspot did
         // not go anywhere, and on a Bluetooth-provisioned dash tearing it down and building it
         // again would put the dash through the whole pairing exchange for nothing.
-        if (currentLink is TBoxLink.PhoneHotspot) return currentLink
-        // The session's stop() closed the Bluetooth link, and without it the dash has no reason
-        // to keep or announce its Wi-Fi. Nor can the fallbacks below help: this profile's ssid is
-        // a Bluetooth name. Only the whole road back gets a new hand-over.
-        if (profile.connectionMode == TBoxConnectionMode.MYSPIN) {
-            currentLink?.disconnect()
-            return connect(context, networkConnector, profile).getOrThrow()
-        }
-        if (profile.connectionMode == TBoxConnectionMode.BLE_PROVISIONED) {
-            return connect(context, networkConnector, profile).getOrThrow()
+        if (currentLink is TBoxLink.PhoneHotspot && reusesHostedLink(profile, attempt)) return currentLink
+        // The profile alone cannot name the network to rejoin: a Bluetooth-provisioned dash has to be told it
+        // again, and without the Bluetooth link the transport's stop() closed, a mySPIN dash neither keeps nor
+        // announces its Wi-Fi (this profile's ssid is a Bluetooth name). The old link is not disconnected: a
+        // Wi-Fi Direct group still up is adopted by the join, and removing it first gets the next join refused
+        // (see RecoveryLinkHolder).
+        if (reconnectsFromScratch(profile)) {
+            return if (profile.connectionMode == TBoxConnectionMode.MYSPIN) {
+                mySpinLink(context, networkConnector, profile, credentialsWaitMillis = awaitNetworkMillis)
+            } else {
+                connect(context, networkConnector, profile)
+            }.getOrThrow()
         }
         if (usesWifiDirect(profile)) {
             val handedOver = (currentLink as? TBoxLink.WifiDirect)?.takeIf { it.formedElsewhere }
@@ -179,6 +189,27 @@ object TBoxLinkResolver {
             ?: networkConnector.awaitNetworkAvailable(awaitNetworkMillis)
             ?: networkConnector.connect(profile).getOrThrow()
         return TBoxLink.Infrastructure(network)
+    }
+
+    /** Whether a recovery runs the whole connect again, because the profile alone cannot name the network to rejoin. */
+    internal fun reconnectsFromScratch(profile: MotorcycleProfile): Boolean =
+        profile.connectionMode == TBoxConnectionMode.BLE_PROVISIONED ||
+            profile.connectionMode == TBoxConnectionMode.MYSPIN
+
+    /**
+     * Whether a recovery keeps the hotspot it already has. On a dash that is put on the network
+     * over Bluetooth only the first attempt does: one that rebooted or dropped its Wi-Fi never
+     * rejoins by itself, and the reused link left every attempt sweeping an empty hotspot until
+     * the give-up (rider 8f15e4d6, 2026-11-05). EyLink keeps it for two: KTEY recoveries that
+     * worked (105 of 190, field logs to 2026-11-29) had at most one failed attempt, and none of
+     * the 61 that failed twice came back. Later attempts pair again, which the old link's
+     * Bluetooth connection would block - a dash with a phone connected stops advertising - so the
+     * pairing releases it first.
+     */
+    internal fun reusesHostedLink(profile: MotorcycleProfile, attempt: Int): Boolean = when {
+        profile.connectionMode != TBoxConnectionMode.BLE_PROVISIONED -> true
+        profile.modelId == EyLinkProtocol.PROVISIONING_MODEL_ID -> attempt <= 2
+        else -> attempt <= 1
     }
 
     /**
@@ -212,7 +243,8 @@ object TBoxLinkResolver {
     private suspend fun mySpinLink(
         context: Context,
         networkConnector: TBoxNetworkConnector,
-        profile: MotorcycleProfile
+        profile: MotorcycleProfile,
+        credentialsWaitMillis: Long? = null
     ): Result<TBoxLink> {
         // A link MySpinStandby opened when the bike connected is adopted, credentials and all:
         // a second RFCOMM service would only compete with it for the dash.
@@ -235,7 +267,17 @@ object TBoxLinkResolver {
                 "Waiting for the dash \"${profile.ssid}\" on Bluetooth; choose ${MySpinBluetoothLink.dashServiceName(profile.ssid)} on the dash."
             )
         }
-        val credentials = control.awaitCredentials { ownWifiDirectName(context) }
+        suspend fun handOver() = control.awaitCredentials { ownWifiDirectName(context) }
+        // A recovery bounds this wait: the link alone waits 20 min, and the recovery loops read their deadline only
+        // between attempts. withTimeoutOrNull, because those loops take a timeout exception for a cancel.
+        val received = if (credentialsWaitMillis == null) {
+            handOver()
+        } else {
+            withTimeoutOrNull(credentialsWaitMillis) { handOver() } ?: Result.failure(
+                IOException("the dash did not hand over its Wi-Fi over Bluetooth within ${credentialsWaitMillis / 1_000L} s")
+            )
+        }
+        val credentials = received
             .getOrElse { failure ->
                 MySpinBluetoothLink.closeCurrent()
                 return Result.failure(failure)
@@ -286,6 +328,8 @@ object TBoxLinkResolver {
 
     /** The EyLink counterpart of [bluetoothProvisionedLink]; see [EyLinkBleLink]. */
     private suspend fun eyLinkBluetoothLink(context: Context, profile: MotorcycleProfile): Result<TBoxLink> {
+        // As in [bluetoothProvisionedLink]: what a recovery still holds keeps the dash from advertising.
+        TBoxSessionRegistry.releaseRetainedLink()
         val link = EyLinkBleLink(context) { message -> ProjectionEventLog.record("EYLINK", message) }
         return link.provision(profile.ssid).map { provisioned ->
             ProjectionEventLog.record(
@@ -310,6 +354,9 @@ object TBoxLinkResolver {
         context: Context,
         scanTimeoutMillis: Long = EcBtpNetLink.SCAN_TIMEOUT_MS
     ): Result<TBoxLink> {
+        // A hotspot a recovery still holds makes Android refuse this one ("this app already has
+        // one"), and its Bluetooth link keeps the dash from advertising.
+        TBoxSessionRegistry.releaseRetainedLink()
         val hotspot = PreferredHostedNetwork(context) { message ->
             ProjectionEventLog.record("NETWORK", message)
         }

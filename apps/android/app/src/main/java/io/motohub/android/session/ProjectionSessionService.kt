@@ -75,6 +75,8 @@ class ProjectionSessionService : Service() {
     private var p2pGroupWatcher: AutoCloseable? = null
     private var handleCleanupJob: Job? = null
     private var recoveryJob: Job? = null
+    /** A recovery cleared the session and kept or built a link that no install has taken over yet. */
+    @Volatile private var recoveryKeptLink = false
     private val recoveryRequested = AtomicBoolean(false)
     /**
      * True while the EasyConn handshake below is running.
@@ -547,14 +549,17 @@ class ProjectionSessionService : Service() {
         // releasing the group here is what made the rejoin impossible (see the retained-link
         // note on TBoxSessionRegistry).
         TBoxSessionRegistry.clear(previousHandle, retainLinkForRecovery = true)
+        recoveryKeptLink = true
 
         val link = TBoxLinkResolver.reacquire(
             applicationContext,
             previousHandle.networkConnector,
             previousHandle.motorcycle,
             NETWORK_REJOIN_WAIT_MILLIS,
-            previousHandle.link
+            previousHandle.link,
+            attempt
         )
+        TBoxSessionRegistry.retainRecoveryLink(link)
         previousHandle.transport.configureProtocolProfile(
             TBoxModelProfile.resolve(
                 previousHandle.motorcycle.modelId,
@@ -568,6 +573,7 @@ class ProjectionSessionService : Service() {
         tBoxHandle = recoveredHandle
         // install() starts the consumer list over, so the claim has to come after it.
         TBoxSessionRegistry.install(recoveredHandle)
+        recoveryKeptLink = false
         TBoxSessionRegistry.claim(SESSION_CONSUMER)
         observeActiveSession(recoveredHandle)
         recoveredHandle.transport.start(host).getOrThrow()
@@ -654,6 +660,12 @@ class ProjectionSessionService : Service() {
 
         // Only release the handle this mode owns: the old `?: current()` fallback let a mode
         // that never started tear down whatever session happened to be active.
+        // A recovery that ends here still owns the link it kept or built: releaseAndClear below is handed
+        // the session it replaced and leaves it alone, so the hotspot and Bluetooth link would stay up.
+        if (recoveryKeptLink) {
+            recoveryKeptLink = false
+            TBoxSessionRegistry.releaseRetainedLink()
+        }
         val releasedHandle = tBoxHandle
         tBoxHandle = null
         if (releasedHandle != null) {

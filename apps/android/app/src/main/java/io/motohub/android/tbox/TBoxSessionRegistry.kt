@@ -240,6 +240,19 @@ object TBoxSessionRegistry {
         if (!retainLinkForRecovery) releaseRetainedRecoveryLink()
     }
 
+    /**
+     * Holds what a recovery's reacquire returned until an [install] takes it over. A link built
+     * afresh (a new Bluetooth pairing) whose discover then failed had no owner left: its GATT kept
+     * the dash from advertising to the next attempt, and its hosted network stayed up after the
+     * give-up. The same link handed back again is a no-op.
+     */
+    @Synchronized
+    fun retainRecoveryLink(link: TBoxLink) = recoveryLink.retain(link)
+
+    /** Drops a link a recovery kept, before a connect that needs the radio it holds. */
+    @Synchronized
+    fun releaseRetainedLink() = releaseRetainedRecoveryLink()
+
     private fun releaseRetainedRecoveryLink() {
         val link = recoveryLink.takeUnclaimed() ?: return
         link.disconnect()

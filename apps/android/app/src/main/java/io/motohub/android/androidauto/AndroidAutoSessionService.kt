@@ -89,6 +89,8 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
     private var videoReadyTimeoutJob: Job? = null
     private var watchdogJob: Job? = null
     private var recoveryJob: Job? = null
+    /** A recovery cleared the session and kept or built a link that no install has taken over yet. */
+    @Volatile private var recoveryKeptLink = false
     private var androidAutoReattachJob: Job? = null
     private var networkLossJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -1253,7 +1255,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
             while (!stopping && SystemClock.elapsedRealtime() < deadline) {
                 attempt++
                 try {
-                    recoverTBoxStream(reason)
+                    recoverTBoxStream(reason, attempt)
                     recoveryRequested.set(false)
                     ProjectionEventLog.record(
                         "WATCHDOG",
@@ -1291,7 +1293,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         }
     }
 
-    private suspend fun recoverTBoxStream(reason: String) {
+    private suspend fun recoverTBoxStream(reason: String, attempt: Int) {
         val previousHandle = tBoxHandle ?: error("No T-Box session is available for recovery")
         AndroidAutoRuntime.publish(AndroidAutoRuntimeState.ReceiverReady)
         ProjectionRuntime.publish(ProjectionRuntimeState.Starting)
@@ -1321,13 +1323,16 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         // releasing the group here is what made the rejoin impossible (see the retained-link
         // note on TBoxSessionRegistry).
         TBoxSessionRegistry.clear(previousHandle, retainLinkForRecovery = true)
+        recoveryKeptLink = true
         val link = TBoxLinkResolver.reacquire(
             applicationContext,
             previousHandle.networkConnector,
             previousHandle.motorcycle,
             NETWORK_REJOIN_WAIT_MILLIS,
-            previousHandle.link
+            previousHandle.link,
+            attempt
         )
+        TBoxSessionRegistry.retainRecoveryLink(link)
         previousHandle.transport.configureProtocolProfile(
             TBoxModelProfile.resolve(
                 previousHandle.motorcycle.modelId,
@@ -1349,6 +1354,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         )
         tBoxHandle = recoveredHandle
         TBoxSessionRegistry.install(recoveredHandle)
+        recoveryKeptLink = false
         // install() resets the claim list; this session is still using it. Without this, an AIDL
         // connect landing mid-recovery saw an empty consumer set and was admitted beside us.
         TBoxSessionRegistry.claim(SESSION_CONSUMER)
@@ -1500,6 +1506,12 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         // `?: TBoxSessionRegistry.current()` fallback meant an Android Auto session that never
         // started (framesSent=0, so tBoxHandle was still null) would grab whatever session
         // happened to be active - in practice a streaming Ride Dashboard - and tear it down.
+        // A recovery that ends here still owns the link it kept or built: releaseAndClear below is handed
+        // the session it replaced and leaves it alone, so the hotspot and Bluetooth link would stay up.
+        if (recoveryKeptLink) {
+            recoveryKeptLink = false
+            TBoxSessionRegistry.releaseRetainedLink()
+        }
         val releasedHandle = tBoxHandle
         tBoxHandle = null
         if (releasedHandle != null) {
