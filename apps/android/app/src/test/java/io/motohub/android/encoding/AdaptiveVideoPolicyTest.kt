@@ -5,6 +5,7 @@ package io.motohub.android.encoding
 
 import android.os.PowerManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -149,5 +150,202 @@ class AdaptiveVideoPolicyTest {
         val streak = AdaptiveVideoPolicy.FASTER_REGAIN_AFTER_CLEAN_TICKS
         assertEquals(11, AdaptiveVideoPolicy.nextPullRateCap(10, 30, null, lostFrames = 0, cleanStreak = streak))
         assertNull(AdaptiveVideoPolicy.nextPullRateCap(29, 30, null, lostFrames = 0, cleanStreak = streak))
+    }
+
+    @Test
+    fun `startup losses before STREAM_START are absorbed instead of slashing bitrate on tick one`() {
+        val state = AdaptiveVideoLinkState()
+        state.onStreamStarted(totalLostFrames = 65L)
+
+        val result = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 65L,
+                linkDown = false,
+                awaitingStreamStart = false,
+                nowElapsedMs = 15_000L
+            )
+        )
+        assertEquals(0, result.lostThisTick)
+        assertFalse(result.startupGateJustExpired)
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, result.decision.linkFactor, 0.001f)
+        assertEquals(2_000_000, result.decision.bitrate)
+        assertEquals(24, result.decision.frameRate)
+    }
+
+    @Test
+    fun `waiting for STREAM_START absorbs startup drops while still applying thermal and power-mode caps`() {
+        val state = AdaptiveVideoLinkState()
+        // Tick 1 while waiting for STREAM_START: 65 startup drops are absorbed, but thermal
+        // throttling (MODERATE -> 0.8x bitrate, 20fps cap) and the rider's Power Mode ceiling
+        // still reach the encoder.
+        val thermalWait = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_MODERATE,
+                totalLostFrames = 65L,
+                linkDown = false,
+                awaitingStreamStart = true,
+                nowElapsedMs = 5_000L
+            )
+        )
+        assertEquals(0, thermalWait.lostThisTick)
+        assertFalse(thermalWait.startupGateJustExpired)
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, thermalWait.decision.linkFactor, 0.001f)
+        assertEquals(1_600_000, thermalWait.decision.bitrate)
+        assertEquals(20, thermalWait.decision.frameRate)
+        assertEquals(65L, state.lastLostFrames)
+
+        // Power Mode fixed ceiling (e.g. 15 fps) is also honoured while still awaiting STREAM_START.
+        val powerModeWait = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 15,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 70L,
+                linkDown = false,
+                awaitingStreamStart = true,
+                nowElapsedMs = 10_000L
+            )
+        )
+        assertEquals(0, powerModeWait.lostThisTick)
+        assertFalse(powerModeWait.startupGateJustExpired)
+        assertEquals(2_000_000, powerModeWait.decision.bitrate)
+        assertEquals(15, powerModeWait.decision.frameRate)
+        assertEquals(70L, state.lastLostFrames)
+
+        // STREAM_START arrives after 5 more pre-start drops (75 total).
+        state.onStreamStarted(totalLostFrames = 75L)
+
+        // Healthy tick after STREAM_START stays at full quality.
+        val healthy = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 75L,
+                linkDown = false,
+                awaitingStreamStart = false,
+                nowElapsedMs = 15_000L
+            )
+        )
+        assertEquals(0, healthy.lostThisTick)
+        assertFalse(healthy.startupGateJustExpired)
+        assertEquals(2_000_000, healthy.decision.bitrate)
+        assertEquals(24, healthy.decision.frameRate)
+
+        // Real congestion after STREAM_START (12 new drops -> 87 total) triggers normal backoff.
+        val congested = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 87L,
+                linkDown = false,
+                awaitingStreamStart = false,
+                nowElapsedMs = 20_000L
+            )
+        )
+        assertEquals(12, congested.lostThisTick)
+        assertEquals(AdaptiveVideoPolicy.LINK_SHED, congested.decision.linkFactor, 0.001f)
+        assertTrue(congested.decision.bitrate < 2_000_000)
+        assertTrue(congested.decision.frameRate < 24)
+
+        // Subsequent recovery outage absorbs 100 drops without shedding further.
+        assertNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 187L,
+                linkDown = true,
+                awaitingStreamStart = false,
+                nowElapsedMs = 25_000L
+            )
+        )
+        assertEquals(AdaptiveVideoPolicy.LINK_SHED, state.linkFactor, 0.001f)
+        assertEquals(187L, state.lastLostFrames)
+
+        // reset() restores full link budget, zero baseline, and clears expiry state.
+        state.reset()
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, state.linkFactor, 0.001f)
+        assertEquals(0, state.cleanStreak)
+        assertNull(state.pullRateCap)
+        assertEquals(0L, state.lastLostFrames)
+        assertFalse(state.startupGateExpired)
+    }
+
+    @Test
+    fun `startup loss gate expires after timeout so link backoff still runs if STREAM_START never arrives`() {
+        val state = AdaptiveVideoLinkState()
+        // First tick starts the wait clock at t=5s; drops absorbed.
+        val tick1 = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 30L,
+                awaitingStreamStart = true,
+                nowElapsedMs = 5_000L,
+                startupGateTimeoutMs = 20_000L
+            )
+        )
+        assertFalse(tick1.startupGateJustExpired)
+        assertFalse(state.startupGateExpired)
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, tick1.decision.linkFactor, 0.001f)
+
+        // Still inside the 20s window at t=20s (15s elapsed): drops absorbed.
+        val tick2 = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 60L,
+                awaitingStreamStart = true,
+                nowElapsedMs = 20_000L,
+                startupGateTimeoutMs = 20_000L
+            )
+        )
+        assertFalse(tick2.startupGateJustExpired)
+        assertFalse(state.startupGateExpired)
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, tick2.decision.linkFactor, 0.001f)
+
+        // At t=25s (20s elapsed >= timeout): gate expires and 15 new drops trigger link backoff.
+        val expired = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 75L,
+                awaitingStreamStart = true,
+                nowElapsedMs = 25_000L,
+                startupGateTimeoutMs = 20_000L
+            )
+        )
+        assertTrue(expired.startupGateJustExpired)
+        assertTrue(state.startupGateExpired)
+        assertEquals(15, expired.lostThisTick)
+        assertEquals(AdaptiveVideoPolicy.LINK_SHED, expired.decision.linkFactor, 0.001f)
+        assertTrue(expired.decision.bitrate < 2_000_000)
+        assertTrue(expired.decision.frameRate < 24)
+
+        // Subsequent tick does not re-trigger the one-shot expiration flag and keeps judging drops.
+        val afterExpiry = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 90L,
+                awaitingStreamStart = true,
+                nowElapsedMs = 30_000L,
+                startupGateTimeoutMs = 20_000L
+            )
+        )
+        assertFalse(afterExpiry.startupGateJustExpired)
+        assertEquals(15, afterExpiry.lostThisTick)
+        assertTrue(afterExpiry.decision.linkFactor < AdaptiveVideoPolicy.LINK_SHED)
     }
 }
