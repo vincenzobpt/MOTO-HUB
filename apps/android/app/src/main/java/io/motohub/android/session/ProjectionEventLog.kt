@@ -243,6 +243,7 @@ object ProjectionEventLog {
     private val mutableEvents = MutableStateFlow<List<ProjectionEvent>>(emptyList())
     val events: StateFlow<List<ProjectionEvent>> = mutableEvents.asStateFlow()
     private var logFile: File? = null
+    @Volatile
     private var appContext: Context? = null
     private val sequenceCounter = java.util.concurrent.atomic.AtomicLong(0)
 

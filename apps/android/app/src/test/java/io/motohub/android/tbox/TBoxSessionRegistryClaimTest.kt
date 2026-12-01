@@ -5,14 +5,12 @@ package io.motohub.android.tbox
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The rule that stops one mode from ending a session another mode is still streaming on.
- *
- * Covers the bookkeeping only; matching the handle and dropping the link need a Context and stay
- * outside unit tests.
+ * Verifies [SessionConsumers] refcounting and the stale-handle guard in [releaseConsumerIfCurrent].
  */
 class TBoxSessionRegistryClaimTest {
     private val consumers = SessionConsumers()
@@ -84,5 +82,33 @@ class TBoxSessionRegistryClaimTest {
         consumers.claim("mirroring")
 
         assertEquals("android-auto, mirroring", consumers.describeOthers("companion-app"))
+    }
+
+    @Test
+    fun `a stale handle does not remove an active consumer from the current session`() {
+        val olderHandle = Any()
+        val currentHandle = Any()
+        consumers.claim("android-auto")
+
+        assertNull(
+            releaseConsumerIfCurrent(
+                activeHandle = currentHandle,
+                requestedHandle = olderHandle,
+                consumer = "android-auto",
+                consumers = consumers
+            )
+        )
+        assertEquals("android-auto", consumers.describe())
+
+        assertEquals(
+            true,
+            releaseConsumerIfCurrent(
+                activeHandle = currentHandle,
+                requestedHandle = currentHandle,
+                consumer = "android-auto",
+                consumers = consumers
+            )
+        )
+        assertEquals("", consumers.describe())
     }
 }
