@@ -179,7 +179,6 @@ object TBoxSessionRegistry {
      */
     @Synchronized
     fun releaseAndClear(consumer: String, handle: TBoxSessionHandle? = null): Boolean {
-        val wasLast = consumers.releaseIsLast(consumer)
         if (handle != null && activeHandle !== handle) return false
         if (activeHandle == null) {
             // No session left, and this mode is done with it: a link some recovery kept has now
@@ -187,6 +186,7 @@ object TBoxSessionRegistry {
             releaseRetainedRecoveryLink()
             return false
         }
+        val wasLast = consumers.releaseIsLast(consumer)
         if (!wasLast) {
             ProjectionEventLog.record(
                 "SESSION",
