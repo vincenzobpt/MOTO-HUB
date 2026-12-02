@@ -85,21 +85,6 @@ internal class RecoveryLinkHolder {
     }
 }
 
-/**
- * Releases [consumer] from [consumers] only when [requestedHandle] is null or matches
- * [activeHandle] by identity. Returns null without touching [consumers] when [requestedHandle]
- * is stale, preventing an older session teardown from burning a consumer off the active session.
- */
-internal fun releaseConsumerIfCurrent(
-    activeHandle: Any?,
-    requestedHandle: Any?,
-    consumer: String,
-    consumers: SessionConsumers
-): Boolean? {
-    if (requestedHandle != null && activeHandle !== requestedHandle) return null
-    return consumers.releaseIsLast(consumer)
-}
-
 object TBoxSessionRegistry {
     private var activeHandle: TBoxSessionHandle? = null
     private val consumers = SessionConsumers()
@@ -194,14 +179,14 @@ object TBoxSessionRegistry {
      */
     @Synchronized
     fun releaseAndClear(consumer: String, handle: TBoxSessionHandle? = null): Boolean {
+        if (handle != null && activeHandle !== handle) return false
         if (activeHandle == null) {
             // No session left, and this mode is done with it: a link some recovery kept has now
             // outlived the recovery that kept it, and this is the last moment anyone will look.
             releaseRetainedRecoveryLink()
             return false
         }
-        val wasLast = releaseConsumerIfCurrent(activeHandle, handle, consumer, consumers)
-            ?: return false
+        val wasLast = consumers.releaseIsLast(consumer)
         if (!wasLast) {
             ProjectionEventLog.record(
                 "SESSION",
@@ -252,9 +237,7 @@ object TBoxSessionRegistry {
         }
         // A recovery that never reached its install leaves the link with nobody to own it; the
         // first teardown that is not itself a recovery is where it goes back.
-        if (!retainLinkForRecovery) {
-            releaseRetainedRecoveryLink()
-        }
+        if (!retainLinkForRecovery) releaseRetainedRecoveryLink()
     }
 
     private fun releaseRetainedRecoveryLink() {
