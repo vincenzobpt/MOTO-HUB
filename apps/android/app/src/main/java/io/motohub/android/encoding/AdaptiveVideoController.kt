@@ -74,6 +74,14 @@ object AdaptiveVideoPolicy {
     const val MIN_FRAME_RATE = 12
 
     /**
+     * Maximum time the startup loss-absorption gate may ignore frame drops while waiting for the
+     * dash's `STREAM_START`. If a firmware never sends `STREAM_START` (or the event is dropped),
+     * expiring the gate guarantees link-loss backoff still activates instead of staying off for
+     * the whole ride.
+     */
+    const val STARTUP_LOSS_GATE_TIMEOUT_MS = 20_000L
+
+    /**
      * One rung of the thermal ladder: what the encoder is allowed once the phone has reached
      * [atLeastStatus]. Ordered hottest first, so the first rung a status reaches is its rung.
      */
@@ -202,6 +210,148 @@ object AdaptiveVideoPolicy {
     }
 }
 
+internal data class AdaptiveVideoTickResult(
+    val lostThisTick: Int,
+    val decision: AdaptiveVideoDecision,
+    val startupGateJustExpired: Boolean = false
+)
+
+/**
+ * Pure-JVM state holder for [AdaptiveVideoController]'s loss baseline and backoff state.
+ *
+ * Separating the baseline transitions from Android's [PowerManager] and [AvcEncoder] lets unit
+ * tests verify startup loss absorption (frames dropped before the dash sends `STREAM_START`),
+ * bounded gate expiry, and recovery absorption directly on the JVM.
+ */
+internal class AdaptiveVideoLinkState {
+    var linkFactor: Float = AdaptiveVideoPolicy.LINK_MAX
+        private set
+    var cleanStreak: Int = 0
+        private set
+    var pullRateCap: Int? = null
+        private set
+    var lastLostFrames: Long = 0L
+        private set
+    var startupGateExpired: Boolean = false
+        private set
+    private var startupWaitStartedAtMs: Long? = null
+
+    fun reset() {
+        linkFactor = AdaptiveVideoPolicy.LINK_MAX
+        cleanStreak = 0
+        pullRateCap = null
+        lastLostFrames = 0L
+        startupWaitStartedAtMs = null
+        startupGateExpired = false
+    }
+
+    /**
+     * Advances the loss baseline to [totalLostFrames] without penalising the link.
+     * Used while the transport is down, recovering, or waiting for the dashboard's initial
+     * `STREAM_START` (when the video socket is not yet open and pre-start drops are startup
+     * latency rather than link congestion).
+     */
+    fun absorbLosses(totalLostFrames: Long) {
+        lastLostFrames = totalLostFrames.coerceAtLeast(lastLostFrames)
+    }
+
+    /** Records that the dashboard signalled `STREAM_START` and absorbs any pre-start drops. */
+    fun onStreamStarted(totalLostFrames: Long) {
+        absorbLosses(totalLostFrames)
+        startupWaitStartedAtMs = null
+        startupGateExpired = false
+    }
+
+    /**
+     * Evaluates one adaptive tick against [totalLostFrames].
+     *
+     * Returns null when [baseBitrate] is non-positive or [linkDown] is true (in which case any
+     * pending losses are absorbed without touching the encoder budget).
+     *
+     * When [awaitingStreamStart] is true and [startupGateTimeoutMs] has not yet elapsed, only the
+     * lost-frame delta is absorbed: thermal throttling and Power Mode frame-rate ceilings are still
+     * evaluated and applied on every tick. Once [startupGateTimeoutMs] elapses without
+     * `STREAM_START`, the gate expires and normal link-loss backoff resumes.
+     */
+    fun onTick(
+        baseBitrate: Int,
+        ceilingFrameRate: Int,
+        thermalStatus: Int,
+        totalLostFrames: Long,
+        linkDown: Boolean = false,
+        awaitingStreamStart: Boolean = false,
+        nowElapsedMs: Long = 0L,
+        startupGateTimeoutMs: Long = AdaptiveVideoPolicy.STARTUP_LOSS_GATE_TIMEOUT_MS,
+        dashPullRate: Float? = null
+    ): AdaptiveVideoTickResult? {
+        if (baseBitrate <= 0) return null
+        if (linkDown) {
+            absorbLosses(totalLostFrames)
+            return null
+        }
+        var startupGateJustExpired = false
+        val absorbStartupDrops = if (awaitingStreamStart && !startupGateExpired) {
+            val startedAt = startupWaitStartedAtMs ?: nowElapsedMs.also {
+                startupWaitStartedAtMs = it
+            }
+            if (nowElapsedMs - startedAt < startupGateTimeoutMs) {
+                true
+            } else {
+                startupGateExpired = true
+                startupGateJustExpired = true
+                false
+            }
+        } else {
+            false
+        }
+        if (absorbStartupDrops) {
+            absorbLosses(totalLostFrames)
+            val factor = min(AdaptiveVideoPolicy.thermalBitrateFactor(thermalStatus), linkFactor)
+            val decision = AdaptiveVideoDecision(
+                bitrate = (baseBitrate * factor).toInt().coerceIn(
+                    AdaptiveVideoPolicy.MIN_BITRATE.coerceAtMost(baseBitrate),
+                    baseBitrate
+                ),
+                frameRate = minOf(
+                    AdaptiveVideoPolicy.thermalFrameRateCap(thermalStatus, ceilingFrameRate),
+                    AdaptiveVideoPolicy.linkFrameRateCap(ceilingFrameRate, linkFactor),
+                    pullRateCap ?: ceilingFrameRate
+                ),
+                linkFactor = linkFactor,
+                cleanStreak = cleanStreak,
+                pullRateCap = pullRateCap
+            )
+            return AdaptiveVideoTickResult(
+                lostThisTick = 0,
+                decision = decision,
+                startupGateJustExpired = false
+            )
+        }
+        val lostThisTick = (totalLostFrames - lastLostFrames)
+            .coerceAtLeast(0L)
+            .toInt()
+        lastLostFrames = totalLostFrames
+        val decision = AdaptiveVideoPolicy.decide(
+            baseBitrate = baseBitrate,
+            baseFrameRate = ceilingFrameRate,
+            thermalStatus = thermalStatus,
+            previousLinkFactor = linkFactor,
+            lostFrames = lostThisTick,
+            previousCleanStreak = cleanStreak,
+            previousPullRateCap = pullRateCap,
+            dashPullRate = dashPullRate
+        )
+        linkFactor = decision.linkFactor
+        cleanStreak = decision.cleanStreak
+        pullRateCap = decision.pullRateCap
+        return AdaptiveVideoTickResult(
+            lostThisTick = lostThisTick,
+            decision = decision,
+            startupGateJustExpired = startupGateJustExpired
+        )
+    }
+}
+
 /** Owns the live policy state for one projection encoder. */
 class AdaptiveVideoController(
     context: Context,
@@ -212,39 +362,65 @@ class AdaptiveVideoController(
     private val componentContext = context
     private val appContext by lazy { componentContext.applicationContext ?: componentContext }
     private val powerManager by lazy { appContext.getSystemService(PowerManager::class.java) }
-    private var linkFactor = AdaptiveVideoPolicy.LINK_MAX
-    private var cleanStreak = 0
-    private var pullRateCap: Int? = null
-    private var lastLostFrames = 0L
+    private val stateLock = Any()
+    private val state = AdaptiveVideoLinkState()
     private var appliedBitrate = -1
     private var appliedFrameRate = -1
     private var lastThermalLogAt = 0L
 
     fun reset() {
-        linkFactor = AdaptiveVideoPolicy.LINK_MAX
-        cleanStreak = 0
-        pullRateCap = null
-        lastLostFrames = 0L
-        appliedBitrate = -1
-        appliedFrameRate = -1
-        lastThermalLogAt = 0L
+        synchronized(stateLock) {
+            state.reset()
+            appliedBitrate = -1
+            appliedFrameRate = -1
+            lastThermalLogAt = 0L
+        }
     }
 
     /**
-     * @param linkDown true while the session has no working transport at all - a broken video
-     * pipe, a recovery in flight. Every access unit is rejected then, which is not the "weak bike
-     * link" this policy exists to soften: reading it as one collapsed the bitrate to the floor
-     * within twenty seconds and handed the recovered session a picture degraded for no reason.
-     * The outage's rejections are absorbed, not judged.
-     * @param dashPullRate the dash's video polls per second ([io.motohub.android.tbox.TBoxTransport.dashPullRate]).
+     * Snapshots the encoder's current lost-frame counter when the dashboard signals
+     * [io.motohub.android.tbox.TBoxEvent.VideoStreamStart].
+     *
+     * On dashboards that send `CAPTURE_CONFIG` and `STREAM_START` slightly after the saved-area
+     * startup timeout (e.g. ~11.5s vs the 10s fallback timeout), the encoder emits frames while
+     * the dash's video socket is still closed. Calling this before clearing the awaiting-start
+     * flag absorbs those startup drops so the first post-start tick does not misread them as
+     * link congestion.
      */
-    fun onTick(encoder: AvcEncoder?, linkDown: Boolean = false, dashPullRate: Float? = null) {
+    fun onStreamStarted(encoder: AvcEncoder?) {
+        val activeEncoder = encoder ?: return
+        val totalLost = lostFramesTotal(activeEncoder)
+        synchronized(stateLock) {
+            state.onStreamStarted(totalLost)
+        }
+    }
+
+    /**
+     * @param linkDown true while the session has no working transport consumer at all - a broken
+     * video pipe or a recovery in flight. Every access unit is rejected or discarded then, which
+     * is not the "weak bike link" this policy exists to soften: reading it as one collapsed the
+     * bitrate to the floor within twenty seconds and handed the recovered session a picture
+     * degraded for no reason. The outage's rejections are absorbed, not judged.
+     * @param dashPullRate the dash's video polls per second.
+     * @param awaitingStreamStart true before the dashboard has sent `STREAM_START` for this
+     * encoder. Absorbs only the lost-frame delta up to [AdaptiveVideoPolicy.STARTUP_LOSS_GATE_TIMEOUT_MS]
+     * while keeping thermal and Power Mode limits active on every tick.
+     */
+    fun onTick(
+        encoder: AvcEncoder?,
+        linkDown: Boolean = false,
+        dashPullRate: Float? = null,
+        awaitingStreamStart: Boolean = false
+    ) {
         val activeEncoder = encoder ?: return
         logPhoneHeat()
         val baseBitrate = activeEncoder.targetBitrate()
         if (baseBitrate <= 0) return
+        val totalLost = lostFramesTotal(activeEncoder)
         if (linkDown) {
-            lastLostFrames = lostFramesTotal(activeEncoder)
+            synchronized(stateLock) {
+                state.absorbLosses(totalLost)
+            }
             return
         }
 
@@ -264,39 +440,57 @@ class AdaptiveVideoController(
         } else {
             PowerManager.THERMAL_STATUS_NONE
         }
-        val totalLost = lostFramesTotal(activeEncoder)
-        val lostThisTick = (totalLost - lastLostFrames)
-            .coerceAtLeast(0L)
-            .toInt()
-        lastLostFrames = totalLost
-        val decision = AdaptiveVideoPolicy.decide(
-            baseBitrate = baseBitrate,
-            baseFrameRate = ceilingFrameRate,
-            thermalStatus = thermalStatus,
-            previousLinkFactor = linkFactor,
-            lostFrames = lostThisTick,
-            previousCleanStreak = cleanStreak,
-            previousPullRateCap = pullRateCap,
-            dashPullRate = dashPullRate
-        )
-        linkFactor = decision.linkFactor
-        cleanStreak = decision.cleanStreak
-        pullRateCap = decision.pullRateCap
-        if (decision.bitrate != appliedBitrate) {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val result = synchronized(stateLock) {
+            state.onTick(
+                baseBitrate = baseBitrate,
+                ceilingFrameRate = ceilingFrameRate,
+                thermalStatus = thermalStatus,
+                totalLostFrames = totalLost,
+                linkDown = false,
+                awaitingStreamStart = awaitingStreamStart,
+                nowElapsedMs = nowElapsedMs,
+                dashPullRate = dashPullRate
+            )
+        } ?: return
+        if (result.startupGateJustExpired) {
+            log(
+                "[adaptive] STREAM_START not received within " +
+                    "${AdaptiveVideoPolicy.STARTUP_LOSS_GATE_TIMEOUT_MS / 1000}s; " +
+                    "enabling link-loss backoff."
+            )
+        }
+        val lostThisTick = result.lostThisTick
+        val decision = result.decision
+        val bitrateChanged = synchronized(stateLock) {
+            if (decision.bitrate != appliedBitrate) {
+                appliedBitrate = decision.bitrate
+                true
+            } else {
+                false
+            }
+        }
+        if (bitrateChanged) {
             activeEncoder.setEncoderBitrate(decision.bitrate)
-            appliedBitrate = decision.bitrate
             log(
                 "[adaptive] ${mode.label} thermal=${thermalLabel(thermalStatus)} " +
-                    "lost/tick=$lostThisTick link=${(linkFactor * 100).toInt()}% " +
+                    "lost/tick=$lostThisTick link=${(decision.linkFactor * 100).toInt()}% " +
                     "bitrate=${decision.bitrate / 1000}kbps"
             )
         }
-        if (decision.frameRate != appliedFrameRate) {
+        val frameRateChanged = synchronized(stateLock) {
+            if (decision.frameRate != appliedFrameRate) {
+                appliedFrameRate = decision.frameRate
+                true
+            } else {
+                false
+            }
+        }
+        if (frameRateChanged) {
             activeEncoder.setFrameCap(decision.frameRate)
-            appliedFrameRate = decision.frameRate
             log(
                 "[adaptive] ${mode.label} thermal=${thermalLabel(thermalStatus)} " +
-                    "link=${(linkFactor * 100).toInt()}% fps=${decision.frameRate}" +
+                    "link=${(decision.linkFactor * 100).toInt()}% fps=${decision.frameRate}" +
                     (dashPullRate?.let { " dashPulls=${"%.1f".format(Locale.US, it)}/s" } ?: "")
             )
         }

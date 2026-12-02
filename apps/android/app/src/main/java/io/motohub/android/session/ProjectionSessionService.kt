@@ -441,7 +441,8 @@ class ProjectionSessionService : Service() {
                     delay(ADAPTIVE_TICK_MS)
                     adaptiveVideoController.onTick(
                         encoder = encoder,
-                        linkDown = transportUnavailable.get() || recoveryRequested.get()
+                        linkDown = transportUnavailable.get() || recoveryRequested.get(),
+                        awaitingStreamStart = !videoStreamStartRequested.get()
                     )
                 }
             }
@@ -594,6 +595,7 @@ class ProjectionSessionService : Service() {
                         )
                     }
                     TBoxEvent.VideoStreamStart -> {
+                        adaptiveVideoController.onStreamStarted(encoder)
                         videoStreamStartRequested.set(true)
                         encoder?.requestSyncFrame("TFT consumer requested mirroring video")
                     }
@@ -644,6 +646,7 @@ class ProjectionSessionService : Service() {
         recoveryJob?.cancel()
         recoveryJob = null
         recoveryRequested.set(false)
+        videoStreamStartRequested.set(false)
         mainHandler.removeCallbacks(autoDimRunnable)
         displayDimmer.restore()
         streamingLocks.release()
