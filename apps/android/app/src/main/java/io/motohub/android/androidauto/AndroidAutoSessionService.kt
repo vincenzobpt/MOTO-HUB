@@ -569,13 +569,21 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         // must not race this block to the teardown; see onTBoxFailureEvent.
         handshakeInFlight.set(true)
         val configurationResult = try {
+            val firstAttemptStartedAt = SystemClock.elapsedRealtime()
             var result = handle.transport.negotiateVideoConfiguration(
                 host = handle.host,
                 savedArea = savedArea,
                 fallbackArea = fallbackArea,
                 videoAreaTimeoutMillis = VIDEO_AREA_TIMEOUT_MS
             )
-            if (result.isFailure) {
+            val firstAttemptElapsed = SystemClock.elapsedRealtime() - firstAttemptStartedAt
+            if (result.isFailure && !shouldRediscoverAfterHandshakeFailure(firstAttemptElapsed, VIDEO_AREA_TIMEOUT_MS)) {
+                ProjectionEventLog.warning(
+                    "ANDROID AUTO",
+                    "T-Box handshake timed out after ${VIDEO_AREA_TIMEOUT_MS / 1000}s; " +
+                        "not retrying: ${result.exceptionOrNull()?.message}"
+                )
+            } else if (result.isFailure) {
                 // Same root cause as the other streaming-mode fix: whichever mode ran before this
                 // one called transport.stop() on end, which for the real GPL transport fully tears
                 // down the underlying session, so a bare retry of negotiateVideoConfiguration
@@ -1720,6 +1728,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         private const val NETWORK_REJOIN_WAIT_MILLIS = 75_000L
         private const val RECOVERY_RETRY_MILLIS = 5_000L
         private const val RECOVERY_GIVE_UP_MILLIS = 120_000L
+        private const val ESCALATED_LINK_SETTLE_MS = 1_500L
 
         /**
          * How long a dropped AAP session is held open before the session is given up on.
