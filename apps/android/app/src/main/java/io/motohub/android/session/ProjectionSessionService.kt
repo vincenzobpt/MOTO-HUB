@@ -26,6 +26,7 @@ import io.motohub.android.encoding.AdaptiveVideoController
 import io.motohub.android.encoding.AvcEncoder
 import io.motohub.android.encoding.EncoderProfile
 import io.motohub.android.encoding.JpegDisplaySource
+import io.motohub.android.encoding.SurfaceFramePacer
 import io.motohub.android.encoding.VideoDeliveryProbe
 import io.motohub.android.encoding.VideoBackpressureGuard
 import io.motohub.android.androidauto.DisplayGeometry
@@ -63,6 +64,7 @@ class ProjectionSessionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
+    private var framePacer: SurfaceFramePacer? = null
     private var encoder: AvcEncoder? = null
     /** Set only on the JPEG-stills path; null for every dash that receives video. */
     private var jpegSource: JpegDisplaySource? = null
@@ -419,7 +421,25 @@ class ProjectionSessionService : Service() {
             if (videoStreamStartRequested.get()) {
                 activeEncoder.requestSyncFrame("TFT consumer already requested video")
             }
-            val surface = activeEncoder.inputSurface ?: error("AVC encoder has no input surface")
+            val encoderSurface = activeEncoder.inputSurface ?: error("AVC encoder has no input surface")
+            val pacer = SurfaceFramePacer(
+                outputSurface = encoderSurface,
+                width = profile.width,
+                height = profile.height,
+                maxFrameRate = profile.frameRate
+            )
+            val pacedSurface = pacer.start() ?: run {
+                ProjectionEventLog.warning(
+                    "ENCODER",
+                    "Mirroring surface frame pacer unavailable; feeding VirtualDisplay directly to encoder."
+                )
+                pacer.release()
+                null
+            }
+            if (pacedSurface != null) {
+                framePacer = pacer
+                activeEncoder.setFrameCapListener { cap -> pacer.setFrameCap(cap) }
+            }
 
             mediaProjection = projection
             encoder = activeEncoder
@@ -429,7 +449,7 @@ class ProjectionSessionService : Service() {
                 profile.height,
                 modelProfile.virtualDisplayDpi ?: resources.displayMetrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
+                pacedSurface ?: encoderSurface,
                 null,
                 null
             ) ?: error("Virtual display was not created")
@@ -652,6 +672,8 @@ class ProjectionSessionService : Service() {
         streamingLocks.release()
         virtualDisplay?.release()
         virtualDisplay = null
+        framePacer?.release()
+        framePacer = null
         encoder?.stop()
         encoder = null
         jpegSource?.stop()
