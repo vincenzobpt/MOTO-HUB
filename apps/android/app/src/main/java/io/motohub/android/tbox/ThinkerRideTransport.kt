@@ -135,11 +135,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
     override suspend fun start(host: TBoxHost): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val active = session ?: error("ThinkerRide session is not established; discover first.")
-            val area = protocolProfile?.fallbackTBoxVideoArea
-                ?: TBoxEvent.VideoArea(
-                    ThinkerRideProtocol.DEFAULT_VIDEO_WIDTH,
-                    ThinkerRideProtocol.DEFAULT_VIDEO_HEIGHT
-                )
+            val area = configuredVideoArea()
             // The dash only acts on a mirror-start once its own pairing handshake has landed, so
             // never fire one into a half-finished BLE session — that is what the AA retry path
             // used to do, 8 ms after re-opening the link.
@@ -191,10 +187,10 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
             // handshake is re-sent and nothing is added in front of a mirror-start that already
             // had its confirmation. This fires only when the first attempt went out blind and the
             // dash has since confirmed, so a session that works today never reaches it.
-            val video = coroutineScope {
+            coroutineScope {
                 val lateRetry = if (confirmedBeforeStart) null else launch {
                     if (!active.ble.awaitPairConfirmation(LATE_PAIR_CONFIRM_WINDOW_MS)) return@launch
-                    if (active.videoConnected.isCompleted) return@launch
+                    if (active.hasLiveVideo()) return@launch
                     ProjectionEventLog.record(
                         "THINKERRIDE",
                         "The dashboard confirmed Bluetooth pairing after the first mirror-start " +
@@ -209,7 +205,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                 // dash that was working exactly as designed (case 32e132d0, 2026-08-24).
                 val notice = launch {
                     delay(VIDEO_WAIT_NOTICE_MS)
-                    if (active.videoConnected.isCompleted) return@launch
+                    if (active.hasLiveVideo()) return@launch
                     val message = "The dashboard has not opened the video connection " +
                         "${VIDEO_WAIT_NOTICE_MS / 1000}s after mirror-start. On these dashboards " +
                         "the rider starts projection FROM THE DASH by long-pressing UP; still " +
@@ -217,8 +213,12 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                     ProjectionEventLog.record("THINKERRIDE", message)
                     mutableEvents.tryEmit(TBoxEvent.Warning(message))
                 }
-                val connected =
-                    withTimeoutOrNull(VIDEO_CONNECT_TIMEOUT_MS) { active.videoConnected.await() }
+                // Polled, not awaited once: a channel the dash opened early can die before
+                // mirror-start, and the newest live one is the one to stream on.
+                val connected = withTimeoutOrNull(VIDEO_CONNECT_TIMEOUT_MS) {
+                    while (!active.openFrames()) delay(LIVE_VIDEO_POLL_MS)
+                    true
+                }
                 // Cancel before leaving: coroutineScope waits for its children, and these would
                 // otherwise hold the session open for the rest of their own windows.
                 lateRetry?.cancel()
@@ -230,14 +230,19 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                     "UP button on it while MOTO-HUB is connecting. If that does nothing, " +
                     "power-cycle the dash screen and connect again."
             )
-            // The dash may have dropped and reopened the channel since the first accept; the
-            // newest socket is the live one, the deferred only remembers the first.
-            active.beginVideo(active.latestVideoSocket ?: video, area)
             mutableEvents.tryEmit(TBoxEvent.VideoArea(area.width, area.height, isFallback = false))
             mutableEvents.tryEmit(TBoxEvent.VideoStreamStart)
             Unit
         }
     }
+
+    /** The stream geometry: what [start] streams and what an early video channel is told. */
+    private fun configuredVideoArea(): TBoxEvent.VideoArea =
+        protocolProfile?.fallbackTBoxVideoArea
+            ?: TBoxEvent.VideoArea(
+                ThinkerRideProtocol.DEFAULT_VIDEO_WIDTH,
+                ThinkerRideProtocol.DEFAULT_VIDEO_HEIGHT
+            )
 
     override fun offerAccessUnit(avcc: ByteArray): Boolean {
         val active = session ?: return false
@@ -290,7 +295,6 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
         val closed = AtomicBoolean(false)
         val fatalReported = AtomicBoolean(false)
         val controlConnected = CompletableDeferred<Socket>()
-        val videoConnected = CompletableDeferred<Socket>()
 
         /** Set by [start] just before mirror-start; a reopened video connection needs it. */
         @Volatile
@@ -299,10 +303,6 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
         /** Where the control connection came from: the dash's address on this network. */
         @Volatile
         var controlPeer: InetAddress? = null
-
-        /** The most recent accepted video socket; [videoConnected] only remembers the first. */
-        @Volatile
-        var latestVideoSocket: Socket? = null
 
         val ble = ThinkerRideBleLink(
             appContext,
@@ -341,6 +341,9 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
 
         @Volatile
         private var videoSocket: Socket? = null
+
+        /** [videoSocket]'s stream; it becomes [videoOut] only once mirror-start has gone out. */
+        private var videoStream: OutputStream? = null
 
         /**
          * Binds the three server ports, retrying the ones still busy until [BIND_RETRY_WINDOW_MS]
@@ -433,18 +436,10 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                 // starts projection from the dash with a long press on UP, which is exactly what
                 // our own error message tells them to do. It is recognised by coming from the
                 // same address as the control connection, which a probe from this phone never
-                // does. It is kept, not started: start() finds it already waiting.
-                if (mirrorArea == null && isFromTheDash(socket)) {
-                    ProjectionEventLog.record(
-                        "THINKERRIDE",
-                        "The dash opened the video channel before any mirror-start; keeping it " +
-                            "for when projection starts."
-                    )
-                    latestVideoSocket = socket
-                    videoConnected.complete(socket)
-                    return@acceptLoop
-                }
-                if (mirrorArea == null) {
+                // does. It gets the size header and keep-alive at once (beginVideo); frames wait
+                // for start().
+                val started = mirrorArea
+                if (started == null && !isFromTheDash(socket)) {
                     ProjectionEventLog.record(
                         "THINKERRIDE",
                         "Ignoring a video connection that arrived before any mirror-start; " +
@@ -453,13 +448,23 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                     runCatching { socket.close() }
                     return@acceptLoop
                 }
-                latestVideoSocket = socket
-                if (!videoConnected.complete(socket)) {
-                    // The dash reopened the channel — or connected after start() stopped
-                    // waiting. Wire the running session onto the new socket instead of
-                    // leaving the dash mirroring into nothing.
-                    mirrorArea?.let { area -> beginVideo(socket, area) }
+                if (started == null) {
+                    ProjectionEventLog.record(
+                        "THINKERRIDE",
+                        "The dash opened the video channel before any mirror-start; sending it " +
+                            "the size header and keep-alive, frames follow mirror-start."
+                    )
                 }
+                // A reopened channel, or one that arrived after start() stopped waiting, is wired
+                // straight in instead of leaving the dash mirroring into nothing.
+                runCatching { beginVideo(socket, started ?: configuredVideoArea()) }
+                    .onFailure { failure ->
+                        ProjectionEventLog.record(
+                            "THINKERRIDE",
+                            "Could not send the size header on the video channel: ${failure.message}"
+                        )
+                        runCatching { socket.close() }
+                    }
             }
         }
 
@@ -556,23 +561,61 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
             )
         }
 
-        // Reached from both the accept thread (dash reopened the channel) and start().
+        // Header and keep-alive go out the moment the channel opens, as KoveMirror's
+        // handleVideoConnection does: a dash left on a silent channel redialled it three times
+        // and dropped the stream on the first frame. Only the newest channel is kept.
         @Synchronized
         fun beginVideo(socket: Socket, area: TBoxEvent.VideoArea) {
             if (videoSocket === socket) return
-            videoSocket?.let { previous -> runCatching { previous.close() } }
             val out = socket.getOutputStream()
             out.write(ThinkerRideProtocol.videoSizeHeader(area.width, area.height))
             out.flush()
+            videoSocket?.let { previous ->
+                runCatching { previous.close() }
+                liveSockets -= previous
+            }
             videoSocket = socket
-            videoOut = out
+            videoStream = out
+            videoOut = if (mirrorArea != null) out else null
             videoKeepalive?.cancel(false)
+            // First packet right after the header, like KoveMirror's timer (deadline .now).
             videoKeepalive = pulseScheduler.scheduleWithFixedDelay(
-                { writeQuietly(out, ThinkerRideProtocol.KEEPALIVE_PACKET) },
-                ThinkerRideProtocol.VIDEO_KEEPALIVE_INTERVAL_MS,
+                { keepVideoAlive(socket, out) },
+                0,
                 ThinkerRideProtocol.VIDEO_KEEPALIVE_INTERVAL_MS,
                 TimeUnit.MILLISECONDS
             )
+        }
+
+        /** True while the newest video channel has not been found dead. */
+        fun hasLiveVideo(): Boolean = videoSocket?.isClosed == false
+
+        /** Lets frames onto the newest live video channel; false while there is none. */
+        @Synchronized
+        fun openFrames(): Boolean {
+            if (!hasLiveVideo()) return false
+            videoOut = videoStream
+            return true
+        }
+
+        private fun keepVideoAlive(socket: Socket, out: OutputStream) {
+            try {
+                synchronized(out) {
+                    out.write(ThinkerRideProtocol.KEEPALIVE_PACKET)
+                    out.flush()
+                }
+            } catch (failure: IOException) {
+                // Closing is what makes a dead channel visible to openFrames(); otherwise start()
+                // would stream into a socket the dash already dropped.
+                if (!socket.isClosed) {
+                    ProjectionEventLog.record(
+                        "THINKERRIDE",
+                        "The video channel stopped taking keep-alives (${failure.message}); " +
+                            "waiting for the dash to reopen it."
+                    )
+                }
+                runCatching { socket.close() }
+            }
         }
 
         fun offerAccessUnit(avcc: ByteArray): Boolean {
@@ -700,6 +743,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
             frameExecutor.shutdownNow()
             ble.close()
             videoOut = null
+            videoStream = null
             videoSocket = null
             liveSockets.forEach { runCatching { it.close() } }
             liveSockets.clear()
@@ -734,6 +778,9 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
          * worst case a dash that answers on its own has ever taken.
          */
         const val VIDEO_WAIT_NOTICE_MS = 30_000L
+
+        /** How often [start] looks for a live video channel while it waits for one. */
+        const val LIVE_VIDEO_POLL_MS = 100L
 
         /** How long [start] waits for `send_pairresult` before going ahead regardless. */
         const val PAIR_CONFIRM_TIMEOUT_MS = 6_000L
