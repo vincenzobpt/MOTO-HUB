@@ -34,10 +34,14 @@ internal object EcBtpClockChannel {
      */
     private var eligible = false
 
+    /** The dash's Wi-Fi name from the session's motorcycle profile; its Bluetooth names derive from it. */
+    private var dashSsid: String? = null
+
     /** Called by the transport when a session starts, to say whether this dash qualifies. */
-    fun onSessionStarted(context: Context, family: TBoxTransportFamily) {
+    fun onSessionStarted(context: Context, family: TBoxTransportFamily, ssid: String? = null) {
         synchronized(lock) {
             eligible = family == TBoxTransportFamily.EASYCONN
+            dashSsid = ssid
             if (!eligible) {
                 closeLocked()
                 return
@@ -68,7 +72,8 @@ internal object EcBtpClockChannel {
             if (link != null) return
             val opened = EcBtpTimeLink(
                 context = context.applicationContext,
-                log = { message -> ProjectionEventLog.record("TBOX", message) }
+                log = { message -> ProjectionEventLog.record("TBOX", message) },
+                dashNames = EcBtpTimeLink.dashBleNames(dashSsid)
             )
             link = opened
             runCatching { opened.start() }

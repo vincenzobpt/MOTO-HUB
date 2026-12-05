@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -30,6 +31,15 @@ class EcBtpTimeLinkTest {
     private val deviceName = UUID.fromString("00002a00-0000-1000-8000-00805f9b34fb")
 
     private val readWriteNotify = PROPERTY_READ or PROPERTY_WRITE or PROPERTY_WRITE_NO_RESPONSE or PROPERTY_NOTIFY
+
+    @Test
+    fun `the dash's Bluetooth names come from its Wi-Fi Direct name`() {
+        assertEquals(setOf("BLE-ZS-049485", "ZS-BLE049485"), EcBtpTimeLink.dashBleNames("DIRECT-ZS-049485"))
+        assertTrue("bn-BLE006492" in EcBtpTimeLink.dashBleNames("DIRECT-bn-006492"))
+        assertEquals(setOf("BLE-T352"), EcBtpTimeLink.dashBleNames("DIRECT-T352"))
+        assertEquals(emptySet<String>(), EcBtpTimeLink.dashBleNames(null))
+        assertEquals(emptySet<String>(), EcBtpTimeLink.dashBleNames("DIRECT-"))
+    }
 
     @Test
     fun `a remote-table dash is resolved exactly as before`() {

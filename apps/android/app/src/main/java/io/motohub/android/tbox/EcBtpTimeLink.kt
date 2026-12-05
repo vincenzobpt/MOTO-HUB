@@ -68,6 +68,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class EcBtpTimeLink(
     context: Context,
     private val log: (String) -> Unit,
+    /** The Bluetooth names this session's dash should carry, from [dashBleNames]; empty when unknown. */
+    private val dashNames: Set<String> = emptySet(),
     private val now: () -> Date = { Date() },
     private val zone: () -> TimeZone = { TimeZone.getDefault() }
 ) {
@@ -126,6 +128,15 @@ internal class EcBtpTimeLink(
                 "protocol. Scanning as well, because the dash need not be bonded at all. " +
                 "Listening only; nothing is sent until something speaks EC-BTP."
         )
+        if (dashNames.isNotEmpty()) {
+            // Seen on a Cyclone RX2: its BLE pairing was gone from the phone, and its
+            // advertising carries none of the service UUIDs, so neither source ever saw it.
+            val pairedAs = bonded.mapNotNull { runCatching { it.name }.getOrNull() }.filter { it in dashNames }
+            log(
+                "EC-BTP: looking for the dash by name as ${dashNames.joinToString(" or ")}; " +
+                    (if (pairedAs.isEmpty()) "not paired with this phone." else "paired as ${pairedAs.joinToString()}.")
+            )
+        }
         candidates.forEach { device -> openGatt(device) }
         beginScan(adapter.bluetoothLeScanner)
         return candidates.size
@@ -170,9 +181,12 @@ internal class EcBtpTimeLink(
                 endScan()
             }
         }
+        // Filters are ORed: the service UUIDs, or this dash's own name. Carbit 2.4 scans with no
+        // filter and keeps a remembered MAC (`kj/d`, `nj/a` "ble_saved_mac"); a name filter is the
+        // same reach without connecting to strangers, and still works with the screen off.
         val filters = SERVICE_UUIDS.map { uuid ->
             ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid)).build()
-        }
+        } + dashNames.map { name -> ScanFilter.Builder().setDeviceName(name).build() }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         val started = runCatching { leScanner.startScan(filters, settings, callback) }
         if (started.isFailure) {
@@ -189,7 +203,12 @@ internal class EcBtpTimeLink(
         scanCallback = callback
         log("EC-BTP: scanning ${SCAN_WINDOW_MILLIS / 1000}s for a dashboard advertising one of ${SERVICE_UUIDS.size} serial services.")
         runCatching {
-            scheduler.schedule({ endScan() }, SCAN_WINDOW_MILLIS, TimeUnit.MILLISECONDS)
+            scheduler.schedule({
+                if (scanner != null && !closed.get() && synchronized(lock) { watched.isEmpty() }) {
+                    log("EC-BTP: the ${SCAN_WINDOW_MILLIS / 1000}s scan found no dashboard.")
+                }
+                endScan()
+            }, SCAN_WINDOW_MILLIS, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -211,6 +230,8 @@ internal class EcBtpTimeLink(
      * service is not really there.
      */
     private fun candidateWorthOpening(device: BluetoothDevice): Boolean {
+        // By name first: a dual-mode dash can carry the classic side's cached UUIDs, which rule it out.
+        if (runCatching { device.name }.getOrNull() in dashNames) return true
         val cached: Array<ParcelUuid>? = runCatching { device.uuids }.getOrNull()
         if (cached.isNullOrEmpty()) return true
         return cached.any { SERVICE_UUIDS.contains(it.uuid) }
@@ -383,6 +404,21 @@ internal class EcBtpTimeLink(
     // Not private: EcBtpClockLab experiments on the same UUID lists, and two copies of Carbit's
     // service table would drift apart the first time a new dash adds a row.
     companion object {
+        /**
+         * The Bluetooth names a dash announcing [p2pName] on Wi-Fi Direct uses for its BLE side.
+         *
+         * Seen in the field: `DIRECT-ZS-049485` is `BLE-ZS-049485` (Cyclone RX2),
+         * `DIRECT-VOGE-057543` is `BLE-VOGE-057543`, and the Benelli TRK 902 is `bn-BLE006492`,
+         * so both spellings are offered.
+         */
+        fun dashBleNames(p2pName: String?): Set<String> {
+            val base = p2pName?.trim()?.removePrefix("DIRECT-").orEmpty()
+            if (base.isEmpty()) return emptySet()
+            val names = linkedSetOf("BLE-$base")
+            Regex("^(.+)-(\\d{4,})$").find(base)?.let { m -> names += "${m.groupValues[1]}-BLE${m.groupValues[2]}" }
+            return names
+        }
+
         /**
          * How long to scan for an unbonded dashboard.
          *

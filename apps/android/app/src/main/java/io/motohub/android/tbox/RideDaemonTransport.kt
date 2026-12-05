@@ -697,7 +697,7 @@ class RideDaemonTransport(
             }
             // A companion-driven session pushes its settings only after this point, so the channel
             // re-evaluates itself again from IpcBridgeService; see EcBtpClockChannel.
-            EcBtpClockChannel.onSessionStarted(appContext, profile.transportFamily)
+            EcBtpClockChannel.onSessionStarted(appContext, profile.transportFamily, motorcycleProfile?.ssid)
             val generation = nextSessionGeneration.incrementAndGet()
             val createdSession = Api.newMobileSession(
                 mobileConfig,
