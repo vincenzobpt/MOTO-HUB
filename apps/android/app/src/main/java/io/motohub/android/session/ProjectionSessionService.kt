@@ -648,7 +648,9 @@ class ProjectionSessionService : Service() {
         recoveryRequested.set(false)
         videoStreamStartRequested.set(false)
         mainHandler.removeCallbacks(autoDimRunnable)
-        displayDimmer.restore()
+        if (::displayDimmer.isInitialized) {
+            displayDimmer.close()
+        }
         streamingLocks.release()
         virtualDisplay?.release()
         virtualDisplay = null
@@ -750,7 +752,9 @@ class ProjectionSessionService : Service() {
     private fun setDisplayDimmed(dimmed: Boolean) {
         mainHandler.removeCallbacks(autoDimRunnable)
         if (dimmed) {
+            if (stopping) return
             if (!displayDimmer.dim()) {
+                if (stopping) return
                 Log.w(TAG, "Unable to activate phone display dimmer")
                 ProjectionEventLog.warning("DISPLAY", "Unable to activate the phone display dimmer.")
                 return
@@ -760,6 +764,7 @@ class ProjectionSessionService : Service() {
             displayDimmer.restore()
             ProjectionEventLog.record("DISPLAY", "Phone display dimmer disabled.")
         }
+        if (stopping) return
         getSystemService(NotificationManager::class.java).notify(
             NOTIFICATION_ID,
             createNotification()
