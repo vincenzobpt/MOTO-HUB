@@ -3,6 +3,8 @@
 // Part of MOTO-HUB. Free software under the GNU AGPL v3; see LICENSE.
 package io.motohub.android.androidauto
 
+import io.motohub.android.tbox.TBoxLink
+
 /** Pure recovery-timing logic for a full Android Auto session — no AGPL dependency, kept in
  *  shared code (and tested from both flavors) even though only Core's AndroidAutoSessionService
  *  currently calls it. */
@@ -47,3 +49,30 @@ internal fun isAndroidAutoWatchdogStalled(
     lastProgressElapsed: Long,
     thresholdMillis: Long
 ): Boolean = lastProgressElapsed > 0L && nowElapsed - lastProgressElapsed >= thresholdMillis
+
+/**
+ * Whether a failed first `negotiateVideoConfiguration` attempt warrants immediately re-discovering
+ * and running a second negotiation round.
+ *
+ * A torn-down session fails fast; a dash that sat through the entire [timeoutMillis] was reachable
+ * and simply did not answer, so running a second round only doubles the wait (and cuts the
+ * recovery retry budget in half).
+ */
+internal fun shouldRediscoverAfterHandshakeFailure(
+    elapsedMillis: Long,
+    timeoutMillis: Long
+): Boolean = elapsedMillis < timeoutMillis
+
+/**
+ * Whether Android Auto recovery attempt [attempt] should drop and rebuild a Wi-Fi Direct group
+ * instead of reusing it.
+ *
+ * Attempt 1 retains the link for fast reconnects. Once a retained-link attempt has failed
+ * (`attempt >= 2`), dropping a locally owned P2P group (`!formedElsewhere`) breaks out of a
+ * wedged group instead of repeating the same dead-link failure for the entire 120s budget.
+ * Companion-formed groups (`formedElsewhere == true`) and non-P2P links are never dropped here.
+ */
+internal fun shouldDropWifiDirectOnAndroidAutoRecovery(
+    link: TBoxLink?,
+    attempt: Int
+): Boolean = attempt >= 2 && link is TBoxLink.WifiDirect && !link.formedElsewhere
