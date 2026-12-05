@@ -100,6 +100,7 @@ class EyLinkTransport : TBoxTransport {
                 val height = capabilities?.videoHeight?.takeIf { it > 0 } ?: fallback.height
                 created.videoWidth = width
                 created.videoHeight = height
+                created.streaming = true
                 ProjectionEventLog.record(
                     "EYLINK",
                     if (capabilities != null) {
@@ -168,6 +169,15 @@ class EyLinkTransport : TBoxTransport {
     private inner class Session {
         val fatalReported = AtomicBoolean(false)
         private val running = AtomicBoolean(false)
+
+        /**
+         * Set by [start] once the dash's size is known. Until then offers are refused: during a
+         * recovery the encoder is already running, and a field log (KOVE, 04/12/2026)
+         * shows what accepting them did - "WIDTH_HEIGHT 0x0" and video written on the socket
+         * before MIRROR_START, the dash's OK 14-17 s late, and a recovery every 20 s for 6 min.
+         */
+        @Volatile
+        var streaming = false
 
         @Volatile
         private var controlSocket: Socket? = null
@@ -306,7 +316,7 @@ class EyLinkTransport : TBoxTransport {
         }
 
         fun offerAccessUnit(avcc: ByteArray): Boolean {
-            if (!running.get()) return false
+            if (!running.get() || !streaming) return false
             return try {
                 frameExecutor.execute {
                     try {
