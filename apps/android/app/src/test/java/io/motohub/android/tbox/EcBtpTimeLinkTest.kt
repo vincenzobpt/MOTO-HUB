@@ -34,9 +34,9 @@ class EcBtpTimeLinkTest {
 
     @Test
     fun `the dash's Bluetooth names come from its Wi-Fi Direct name`() {
-        assertEquals(setOf("BLE-ZS-049485", "ZS-BLE049485"), EcBtpTimeLink.dashBleNames("DIRECT-ZS-049485"))
+        assertEquals(setOf("BLE-ZS-049485", "ZS-049485", "ZS-BLE049485"), EcBtpTimeLink.dashBleNames("DIRECT-ZS-049485"))
         assertTrue("bn-BLE006492" in EcBtpTimeLink.dashBleNames("DIRECT-bn-006492"))
-        assertEquals(setOf("BLE-T352"), EcBtpTimeLink.dashBleNames("DIRECT-T352"))
+        assertEquals(setOf("BLE-T352", "T352"), EcBtpTimeLink.dashBleNames("DIRECT-T352"))
         assertEquals(emptySet<String>(), EcBtpTimeLink.dashBleNames(null))
         assertEquals(emptySet<String>(), EcBtpTimeLink.dashBleNames("DIRECT-"))
     }

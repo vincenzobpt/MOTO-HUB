@@ -409,12 +409,14 @@ internal class EcBtpTimeLink(
          *
          * Seen in the field: `DIRECT-ZS-049485` is `BLE-ZS-049485` (Cyclone RX2),
          * `DIRECT-VOGE-057543` is `BLE-VOGE-057543`, and the Benelli TRK 902 is `bn-BLE006492`,
-         * so both spellings are offered.
+         * so both spellings are offered. The bare name comes too: an RX2 rider's phone stays
+         * paired with `ZS-049485` (the dash's own Bluetooth, with its BT icon lit), a dual-mode
+         * dash whose LE side may answer on the same pairing.
          */
         fun dashBleNames(p2pName: String?): Set<String> {
             val base = p2pName?.trim()?.removePrefix("DIRECT-").orEmpty()
             if (base.isEmpty()) return emptySet()
-            val names = linkedSetOf("BLE-$base")
+            val names = linkedSetOf("BLE-$base", base)
             Regex("^(.+)-(\\d{4,})$").find(base)?.let { m -> names += "${m.groupValues[1]}-BLE${m.groupValues[2]}" }
             return names
         }
