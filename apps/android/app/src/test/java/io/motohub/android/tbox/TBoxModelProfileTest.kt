@@ -382,6 +382,7 @@ class TBoxModelProfileTest {
                 TBoxModelProfile.ZONTES_350E_TEST,
                 TBoxModelProfile.VOGE_TEST,
                 TBoxModelProfile.QJ_SRK921_RR,
+                TBoxModelProfile.QJ_SRT_900_SX,
                 TBoxModelProfile.GENERIC
             ),
             opted
@@ -659,5 +660,78 @@ class TBoxModelProfileTest {
         )
         assertEquals(TBoxModelProfile.CFMOTO_800NK, TBoxModelProfile.resolve("unknown", crcp))
         assertEquals(true, TBoxModelProfile.hasValidatedAndroidAutoPreset("unknown", crcp))
+    }
+
+    /**
+     * Exact CLIENT_INFO fields reported by SSDQ01-0120 / flavor 51 / channel 37501 dashboards
+     * (shared across Voge dashboards, the QJMotor SRT 900 SX, and other QJ models).
+     */
+    private fun ssdq01Channel37501Capabilities(
+        huName: String? = "SSDQ01-0120",
+        channel: String? = "37501",
+        flavor: String? = "51"
+    ) = TBoxCapabilities(
+        huName = huName,
+        packageName = "linux_no_package",
+        pxcVersion = "1.0.2",
+        sdkVersion = "0.9.21.1",
+        versionName = "1.0.0",
+        versionCode = "0",
+        dpi = 0,
+        dpiEnabled = false,
+        productType = 3,
+        screenType = 1,
+        transportType = 2,
+        supportFunction = 128,
+        screenTouch = false,
+        screenMirroring = true,
+        mirrorReconnect = true,
+        landscapeAdaptive = true,
+        hid = true,
+        thirdPartyApps = true,
+        flavor = flavor,
+        channel = channel
+    )
+
+    @Test
+    fun `detection never claims the QJMotor SRT 900 SX experiment for shared SSDQ01 37501 dashboards`() {
+        // SSDQ01-0120 / flavor 51 / channel 37501 is shared with Voge dashboards and other QJ
+        // models that already run on GENERIC (and use the wire ladder). Detection must keep
+        // sending them to GENERIC unless the rider explicitly pins the experiment.
+        val shared = ssdq01Channel37501Capabilities()
+        assertEquals(TBoxModelProfile.GENERIC, TBoxModelProfile.fromModelId("37501"))
+        assertEquals(TBoxModelProfile.GENERIC, TBoxModelProfile.resolve("37501", shared))
+        assertEquals(TBoxModelProfile.GENERIC, TBoxModelProfile.resolve(null, shared))
+        assertFalse(TBoxModelProfile.hasValidatedAndroidAutoPreset("37501", shared))
+        assertFalse(TBoxModelProfile.hasValidatedAndroidAutoPreset(null, shared))
+        assertEquals(
+            TBoxModelProfile.QJ_SRT_900_SX,
+            TBoxModelProfile.resolve("37501", shared, ProfileOverride.QJ_SRT_900_SX)
+        )
+    }
+
+    @Test
+    fun `QJMotor SRT 900 SX experiment encodes plain 1s-IDR GOP at 24fps 2Mbps on 800x480 non-touch`() {
+        val profile = TBoxModelProfile.QJ_SRT_900_SX
+        assertTrue(profile.displayName.contains("(test)"))
+        assertEquals(false, profile.supportsScreenTouch)
+        assertEquals(128, profile.advertisedSupportFunction)
+        assertEquals(true, profile.allowsPlainVideoFraming)
+        assertEquals(true, profile.requiresProactivePxcHeartbeat)
+        assertEquals(false, profile.requiresSockAuth)
+        assertEquals(1, profile.encoderKeyframeIntervalSeconds)
+        assertEquals(true, profile.encoderPlainGopWithoutIntraRefresh)
+        assertEquals(24, profile.encoderFrameRate)
+        assertEquals(2_000_000, profile.encoderBitRate)
+        assertEquals(TBoxEvent.VideoArea(800, 480), profile.fallbackTBoxVideoArea)
+        assertEquals(
+            io.motohub.android.androidauto.AndroidAutoVideoPreset.LANDSCAPE_800X480,
+            profile.defaultAndroidAutoPreset
+        )
+        assertEquals(ProfileOverride.QJ_SRT_900_SX, ProfileOverride.byKey("qj_srt_900_sx"))
+        assertEquals(TBoxModelProfile.QJ_SRT_900_SX, ProfileOverride.QJ_SRT_900_SX.resolve())
+        assertTrue(ProfileOverride.QJ_SRT_900_SX.label.contains("(test)"))
+        assertTrue(ProfileOverride.QJ_SRT_900_SX.experimental)
+        assertTrue(ProfileOverride.QJ_SRT_900_SX.riderSelectable)
     }
 }

@@ -73,6 +73,12 @@ enum class ProfileOverride(
         "Experiment for a dash that takes every frame and shows none: 10 fps on a 2s GOP",
         experimental = true
     ),
+    QJ_SRT_900_SX(
+        "qj_srt_900_sx",
+        "QJMotor SRT 900 SX (test)",
+        "Experiment for SSDQ01 / 37501 dashes that struggle with all-intra: 24 fps plain 1s-IDR GOP at 2 Mbps",
+        experimental = true
+    ),
     KOVE_800X("kove_800x", "KOVE 800X (ThinkerRide)", "BLE-paired ThinkerRide dash, 600x1024 portrait"),
     KOVE_450_RALLY(
         "kove_450_rally",
@@ -124,6 +130,7 @@ enum class ProfileOverride(
         ZONTES_350E_TEST -> TBoxModelProfile.ZONTES_350E_TEST
         VOGE_TEST -> TBoxModelProfile.VOGE_TEST
         QJ_SRK921_RR -> TBoxModelProfile.QJ_SRK921_RR
+        QJ_SRT_900_SX -> TBoxModelProfile.QJ_SRT_900_SX
         KOVE_800X -> TBoxModelProfile.KOVE_800X
         KOVE_450_RALLY -> TBoxModelProfile.KOVE_450_RALLY
         MORINI_XCAPE_1200 -> TBoxModelProfile.MORINI_XCAPE_1200
