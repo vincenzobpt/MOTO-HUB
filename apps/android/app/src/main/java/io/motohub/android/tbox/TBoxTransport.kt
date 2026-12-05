@@ -93,6 +93,13 @@ interface TBoxTransport {
      * than absorb, or a profile that asked for stills gets silently served something else.
      */
     fun offerStillFrame(jpeg: ByteArray, frameId: Int): Boolean = false
+
+    /**
+     * Recent dashboard video-poll cadence in frames per second, or null when this transport does
+     * not observe dashboard pulls or has no fresh reading.
+     */
+    fun dashVideoPullRate(): Float? = null
+
     suspend fun stop()
     val events: Flow<TBoxEvent>
 }
