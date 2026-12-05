@@ -66,4 +66,23 @@ class VideoBackpressureGuardTest {
         now += 5_000L
         assertTrue(guard.onRejected())
     }
+
+    @Test
+    fun `resetStreak clears an active streak while keeping total rejections`() {
+        assertFalse(guard.onRejected())
+        now += 600L
+        assertFalse(guard.onRejected())
+        assertEquals(2, guard.rejectionStreak())
+        assertEquals(2L, guard.totalRejections())
+
+        guard.resetStreak()
+
+        assertEquals(0, guard.rejectionStreak())
+        assertEquals(0L, guard.streakMillis())
+        assertEquals(2L, guard.totalRejections())
+        now += 5_000L
+        assertFalse(guard.onRejected())
+        assertTrue(guard.isStreakStart())
+        assertEquals(3L, guard.totalRejections())
+    }
 }

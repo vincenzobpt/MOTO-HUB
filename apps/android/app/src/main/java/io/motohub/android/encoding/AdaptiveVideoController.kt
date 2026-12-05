@@ -263,6 +263,16 @@ internal class AdaptiveVideoLinkState {
     }
 
     /**
+     * Advances the loss baseline past frames dropped during a transport recovery and arms a
+     * fresh bounded startup-loss gate for the recovered handshake's `STREAM_START`.
+     */
+    fun onLinkRecovered(totalLostFrames: Long) {
+        absorbLosses(totalLostFrames)
+        startupWaitStartedAtMs = null
+        startupGateExpired = false
+    }
+
+    /**
      * Evaluates one adaptive tick against [totalLostFrames].
      *
      * Returns null when [baseBitrate] is non-positive or [linkDown] is true (in which case any
@@ -392,6 +402,18 @@ class AdaptiveVideoController(
         val totalLost = lostFramesTotal(activeEncoder)
         synchronized(stateLock) {
             state.onStreamStarted(totalLost)
+        }
+    }
+
+    /**
+     * Snapshots the encoder's lost-frame counter right after a transport recovery finishes.
+     * Call this before clearing `recoveryRequested` so fast (<5s) recoveries do not trigger backoff.
+     */
+    fun onLinkRecovered(encoder: AvcEncoder?) {
+        val activeEncoder = encoder ?: return
+        val totalLost = lostFramesTotal(activeEncoder)
+        synchronized(stateLock) {
+            state.onLinkRecovered(totalLost)
         }
     }
 

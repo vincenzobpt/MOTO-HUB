@@ -377,6 +377,10 @@ class ProjectionSessionService : Service() {
                                 )
                             }
                         true
+                    } else if (recoveryRequested.get()) {
+                        // Recovery intentionally stopped the transport; do not let expected
+                        // outage rejections trip the backpressure guard mid-recovery.
+                        false
                     } else {
                         // A single rejection is a pushFrame() overlap, not a dead link - only a
                         // sustained streak ends the session (see VideoBackpressureGuard).
@@ -397,7 +401,7 @@ class ProjectionSessionService : Service() {
                             val streakMillis = backpressureGuard.streakMillis()
                             serviceScope.launch {
                                 if (!stopping) {
-                                    fail(
+                                    handleRecoverableFailure(
                                         "The T-Box session no longer accepts video frames " +
                                             "($streak in a row over ${streakMillis}ms)."
                                     )
@@ -508,8 +512,12 @@ class ProjectionSessionService : Service() {
                 attempt++
                 try {
                     recoverTBoxStream(reason, attempt)
-                    recoveryRequested.set(false)
+                    // Absorb frames dropped while the transport was down before opening the
+                    // adaptive gate back up; a fast (<5s) recovery completes between two ticks.
+                    adaptiveVideoController.onLinkRecovered(encoder)
+                    backpressureGuard.resetStreak()
                     transportUnavailable.set(false)
+                    recoveryRequested.set(false)
                     ProjectionEventLog.record("WATCHDOG", "Mirroring T-Box stream recovered on attempt $attempt.")
                     return@launch
                 } catch (cancelled: CancellationException) {
@@ -546,6 +554,8 @@ class ProjectionSessionService : Service() {
         p2pGroupWatcher?.close()
         p2pGroupWatcher = null
         previousHandle.transport.stop()
+        videoStreamStartRequested.set(false)
+        backpressureGuard.resetStreak()
         // Kept, not dropped: the recovery below reuses this very link, and on Wi-Fi Direct
         // releasing the group here is what made the rejoin impossible (see the retained-link
         // note on TBoxSessionRegistry).
@@ -564,7 +574,7 @@ class ProjectionSessionService : Service() {
         previousHandle.transport.configureProtocolProfile(
             TBoxModelProfile.resolve(
                 previousHandle.motorcycle.modelId,
-                null,
+                capabilityStore.load(previousHandle.motorcycle)?.capabilities,
                 ProfileOverride.byKey(previousHandle.motorcycle.profileOverrideKey)
             ),
             previousHandle.motorcycle
@@ -610,7 +620,7 @@ class ProjectionSessionService : Service() {
         networkEventsJob = serviceScope.launch {
             handle.networkConnector.events.collect { event ->
                 if (event is TBoxNetworkEvent.Lost && !stopping) {
-                    fail("T-Box Wi-Fi connection lost.")
+                    handleRecoverableFailure("T-Box Wi-Fi connection lost.")
                 }
             }
         }
