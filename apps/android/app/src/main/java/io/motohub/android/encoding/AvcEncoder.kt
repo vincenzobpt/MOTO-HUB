@@ -293,6 +293,10 @@ class AvcEncoder(
             // Ask the codec not to pipeline frames; vendors that honour it drop a frame or two
             // of encoder delay, the others ignore the key.
             setInteger(MediaFormat.KEY_LATENCY, 0)
+            // The surface drops frames above the profile rate before they are encoded. A mirror
+            // follows the phone's 60-120 Hz display, and rate control split the bitrate across
+            // every one of those frames, so each IDR the dash kept got a fraction of its budget.
+            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, profile.frameRate.toFloat())
             if (useCbr) {
                 setInteger(
                     MediaFormat.KEY_BITRATE_MODE,
@@ -315,8 +319,8 @@ class AvcEncoder(
             //    2026-08-20). 10 fps also stays under AdaptiveVideoController.MIN_FRAME_RATE,
             //    so the repeat can never outpace the frame cap.
             //
-            //  - all-intra: every frame is a full IDR, and at full frame cap shouldForwardFrame
-            //    lets them all through. A 100 ms repeat would mean 10 IDRs a
+            //  - all-intra: every frame is a full IDR, and shouldForwardFrame passes them up
+            //    to the frame cap. A 100 ms repeat would mean 10 IDRs a
             //    second of an unchanged picture - the rate controller holds the bitrate, so
             //    each IDR just gets a ninth of the bits and the still image gets worse, at
             //    nine times the encoding work. All-intra also tolerates arbitrary frame loss
@@ -681,9 +685,10 @@ class AvcEncoder(
         // compositor) is already paced at its input surface and must not be paced twice.
         if (streamKeyframeIntervalSeconds > 0 || frameCapListener != null) return true
         // What is left is all-intra mirroring: every frame is a keyframe that decodes on its own,
-        // so keyframes are paced like any other.
+        // so keyframes are paced like any other. Paced at the full cap too: the mirrored display
+        // updates at the phone's refresh rate (60-120 Hz), and letting that through at cap ==
+        // base overflowed the dash's queue with 35-40 frames a second (rider log 2026-12-04).
         val cap = frameCap.coerceIn(1, profile.frameRate)
-        if (cap >= profile.frameRate) return true
         nextFrameDeadlineNanos = nextFrameDeadline(
             nowNanos = System.nanoTime(),
             deadlineNanos = nextFrameDeadlineNanos,
