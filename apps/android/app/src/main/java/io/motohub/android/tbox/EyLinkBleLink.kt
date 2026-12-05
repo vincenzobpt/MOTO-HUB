@@ -254,7 +254,13 @@ internal class EyLinkBleLink(
         first.close()
         val second: PhoneHostedNetwork = if (wanted) hotspot() else group()
         hosted = second
-        return second.start(HOST_TIMEOUT_MS).getOrThrow()
+        return second.start(HOST_TIMEOUT_MS).getOrElse { failure ->
+            // A foreign Wi-Fi Direct group also sinks the hotspot (reason 2); its name is
+            // the one thing the rider can act on, so it wins over the hotspot's error.
+            val foreign = started.exceptionOrNull() as? PhoneHostedP2pGroup.ForeignGroupException
+            if (foreign != null) log("The other kind failed too (${failure.message}).")
+            throw foreign ?: failure
+        }
     }
 
     private fun BluetoothGattService.has(uuid: UUID) = if (getCharacteristic(uuid) != null) "yes" else "no"

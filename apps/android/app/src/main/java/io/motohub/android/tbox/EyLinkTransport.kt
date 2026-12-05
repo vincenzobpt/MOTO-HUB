@@ -3,6 +3,7 @@
 // Part of MOTO-HUB. Free software under the GNU AGPL v3; see LICENSE.
 package io.motohub.android.tbox
 
+import io.motohub.android.i18n.MotoHubStrings
 import io.motohub.android.session.ProjectionEventLog
 import java.io.BufferedOutputStream
 import java.io.IOException
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -73,8 +76,11 @@ class EyLinkTransport : TBoxTransport {
                 teardownSession()
                 this@EyLinkTransport.link = link
                 // The group owner is the dash; its address comes from the live group, and the
-                // reported one is only the fallback for a link that names no gateway.
-                val host = link.peerHint?.hostAddress ?: EyLinkProtocol.DEFAULT_HOST
+                // reported one is only the fallback for a link that names no gateway. On a
+                // network the phone hosts with no reported address, the dash is swept for.
+                val hosted = link as? TBoxLink.PhoneHotspot
+                val host = EyLinkProtocol.dashHost(link.peerHint?.hostAddress, phoneHosted = hosted != null)
+                    ?: findOnHostedNetwork(checkNotNull(hosted))
                 ProjectionEventLog.record(
                     "EYLINK",
                     "Link ready (${link.label}); dash expected at $host, control " +
@@ -83,6 +89,39 @@ class EyLinkTransport : TBoxTransport {
                 TBoxHost(host, EyLinkProtocol.VIDEO_PORT, EYLINK_PACKAGE_TAG)
             }
         }
+
+    /**
+     * The first address on the network the phone hosts that accepts the control port, nearest the
+     * phone first as DHCP hands leases out. RideDaemonTransport sweeps the same candidate list for
+     * EasyConn.
+     */
+    private suspend fun findOnHostedNetwork(link: TBoxLink.PhoneHotspot): String {
+        val candidates = TBoxHotspotScan.candidateHosts(link.subnet)
+        ProjectionEventLog.record(
+            "EYLINK",
+            "No address for the dash on ${link.label}; trying ${candidates.size} addresses on " +
+                "${EyLinkProtocol.CONTROL_PORT}."
+        )
+        for (candidate in candidates) {
+            currentCoroutineContext().ensureActive()
+            val address = candidate.hostAddress ?: continue
+            val open = runCatching {
+                link.createSocket().use {
+                    it.connect(InetSocketAddress(address, EyLinkProtocol.CONTROL_PORT), SWEEP_CONNECT_TIMEOUT_MS)
+                }
+            }.isSuccess
+            if (!open) continue
+            ProjectionEventLog.record("EYLINK", "$address accepted ${EyLinkProtocol.CONTROL_PORT}.")
+            return address
+        }
+        ProjectionEventLog.warning("EYLINK", "Nothing accepted ${EyLinkProtocol.CONTROL_PORT} on ${link.label}.")
+        throw IOException(
+            MotoHubStrings.get(
+                "No dashboard answered on the network this phone is hosting. Check that the dash " +
+                    "has joined it, then connect again."
+            )
+        )
+    }
 
     override suspend fun start(host: TBoxHost): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -431,6 +470,9 @@ class EyLinkTransport : TBoxTransport {
     private companion object {
         const val EYLINK_PACKAGE_TAG = "eylink"
         const val CONNECT_TIMEOUT_MS = 5_000
+
+        /** One hop, so 253 silent addresses cost about a minute. */
+        const val SWEEP_CONNECT_TIMEOUT_MS = 250
         const val OK_TIMEOUT_MS = 10_000L
         const val MIRROR_START_REPEAT_MS = 1_000L
 

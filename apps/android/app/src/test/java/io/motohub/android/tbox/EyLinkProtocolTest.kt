@@ -17,6 +17,15 @@ class EyLinkProtocolTest {
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
 
     @Test
+    fun aPhoneHostedLinkNeverAimsAtTheDefaultHost() {
+        // A manual PHONE_HOTSPOT profile on p2p0 192.168.49.1 dialled 192.168.13.1.
+        assertNull(EyLinkProtocol.dashHost(known = null, phoneHosted = true))
+        assertEquals("192.168.49.37", EyLinkProtocol.dashHost("192.168.49.37", phoneHosted = true))
+        assertEquals(EyLinkProtocol.DEFAULT_HOST, EyLinkProtocol.dashHost(known = null, phoneHosted = false))
+        assertEquals("192.168.4.1", EyLinkProtocol.dashHost("192.168.4.1", phoneHosted = false))
+    }
+
+    @Test
     fun mirrorStartMatchesTheCapturedFrame() {
         assertArrayEquals(
             bytes(0xAA, 0xBB, 0xCC, 0x04, 0, 0, 0, 0, 0x04, 0, 0, 0, 0x80, 0x04, 0x00, 0x0A),

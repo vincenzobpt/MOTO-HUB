@@ -10,6 +10,7 @@ import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Looper
+import io.motohub.android.i18n.MotoHubStrings
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -65,7 +66,7 @@ internal class PhoneHostedP2pGroup(
                 log("Removing a Wi-Fi Direct group an earlier attempt left behind (${existing.networkName}).")
                 action { listener -> p2p.removeGroup(channel, listener) }
             } else {
-                return failure("this phone is already in another Wi-Fi Direct group (${existing.networkName})")
+                return Result.failure(ForeignGroupException(existing.networkName.orEmpty()))
             }
         }
 
@@ -170,6 +171,18 @@ internal class PhoneHostedP2pGroup(
 
     private fun failure(message: String): Result<PhoneHostedNetwork.Credentials> =
         Result.failure(IllegalStateException(message))
+
+    /**
+     * Another app's group holds the phone's Wi-Fi Direct. In the field the hotspot fallback then failed
+     * too (reason 2) and the rider never learned what to close, so the group is named here.
+     */
+    class ForeignGroupException(val groupName: String) : IllegalStateException(
+        MotoHubStrings.get(
+            "Another app on this phone holds the Wi-Fi Direct group \"%1\$s\". Close that app, " +
+                "or turn Wi-Fi off and on, then connect again.",
+            groupName
+        )
+    )
 
     companion object {
         /** Every group this app forms starts with this; nothing else is ever removed. */

@@ -40,6 +40,13 @@ object EyLinkProtocol {
     const val CONTROL_PORT = 11113
     const val VIDEO_PORT = 11111
 
+    /**
+     * The address to aim at, or null to sweep the network the phone hosts. [DEFAULT_HOST] is never
+     * on a phone-hosted subnet: a phone hosting 192.168.49.1 dialled it and reached nothing.
+     */
+    fun dashHost(known: String?, phoneHosted: Boolean): String? =
+        known ?: DEFAULT_HOST.takeUnless { phoneHosted }
+
     const val HEARTBEAT_INTERVAL_MS = 500L
 
     /** How often [widthHeightFrame] is repeated. Whether the dash needs the repeat is unknown. */
