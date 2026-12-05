@@ -25,6 +25,7 @@ import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
@@ -66,7 +67,12 @@ class MediaButtonBridge(
     private var volumeProvider: VolumeProvider? = null
     private var volumeObserver: ContentObserver? = null
     private var focusRequest: AudioFocusRequest? = null
-    private var silentTrack: AudioTrack? = null
+    /**
+     * Two ANRs two minutes apart in the field: the main thread parked in getStreamVolume (the
+     * poll) and then in AudioFlinger createTrack (the silent track) while the system audio
+     * service stalled. Those two binder calls run here instead. Created in [start], quit in [stop].
+     */
+    private var audioLane: AudioLane? = null
     private var pinnedVolume = -1
     private var previousVolume = -1
     private var pendingCapture = false
@@ -125,8 +131,9 @@ class MediaButtonBridge(
     private val volumePoll = object : Runnable {
         override fun run() {
             if (!captureActive) return
-            consumeVolumeChange()
-            handler.postDelayed(this, VOLUME_POLL_INTERVAL_MILLIS)
+            // The next poll is armed only once this read has come back, so a stalled audio
+            // service pauses the poll instead of queueing reads behind it.
+            readVolumeThenConsume(rearmPoll = true)
         }
     }
 
@@ -136,6 +143,7 @@ class MediaButtonBridge(
     fun start() {
         handler.post {
             if (session != null) return@post
+            if (audioLane == null) audioLane = AudioLane().apply { start() }
             try {
                 session = MediaSession(context, "MOTO-HUB handlebar controls").apply {
                     setCallback(callback)
@@ -217,6 +225,9 @@ class MediaButtonBridge(
             try { session?.release() } catch (_: Throwable) {}
             session = null
             bridges.remove(targetName, this)
+            // quitSafely: the silent-track stop disableCapture just queued still runs first.
+            audioLane?.quitSafely()
+            audioLane = null
             log("[BTN] AVRCP bridge stopped for $targetName")
         }
     }
@@ -1029,7 +1040,7 @@ class MediaButtonBridge(
         if (volumeObserver != null) return
         volumeObserver = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
-                consumeVolumeChange()
+                readVolumeThenConsume(rearmPoll = false)
             }
         }.also { observer ->
             context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
@@ -1041,12 +1052,31 @@ class MediaButtonBridge(
         handler.post(volumePoll)
     }
 
-    /** Some Android builds do not notify Settings.System for Bluetooth absolute-volume changes. */
-    private fun consumeVolumeChange() {
+    /**
+     * Reads the media volume on [audioLane] and hands it back to the main thread, where every
+     * gesture decision stays. [rearmPoll] keeps the [VOLUME_POLL_INTERVAL_MILLIS] cadence
+     * for the poll; removing first keeps a single poll chain across a quick capture off/on.
+     */
+    private fun readVolumeThenConsume(rearmPoll: Boolean) {
         if (!captureActive) return
-        val observed = runCatching {
-            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        }.getOrNull() ?: return
+        val lane = audioLane ?: return
+        lane.handler.post {
+            val observed = if (captureActive) {
+                runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrNull()
+            } else null
+            handler.post {
+                if (observed != null) consumeVolumeChange(observed)
+                if (rearmPoll && captureActive) {
+                    handler.removeCallbacks(volumePoll)
+                    handler.postDelayed(volumePoll, VOLUME_POLL_INTERVAL_MILLIS)
+                }
+            }
+        }
+    }
+
+    /** Some Android builds do not notify Settings.System for Bluetooth absolute-volume changes. */
+    private fun consumeVolumeChange(observed: Int) {
+        if (!captureActive) return
         // Diagnostic first, before every guard below can swallow it: the open question on a
         // CFDL16 is whether a short rocker press moves the phone's volume AT ALL (in which
         // case it is recoverable) or stays inside the dashboard (in which case nothing can
@@ -1626,8 +1656,19 @@ class MediaButtonBridge(
         detectDoubleTap(HandlebarGesture.ENTER, HandlebarGesture.ENTER_DOUBLE, forceDouble = false)
     }
 
+    /**
+     * Start, stop and release all go through [audioLane]'s one queue, so a stop can never overtake
+     * a pending start; a start still queued when capture ends is skipped.
+     */
     private fun startSilentTrack() {
-        if (silentTrack != null) return
+        val lane = audioLane ?: return
+        lane.handler.post {
+            if (!captureActive || lane.silentTrack != null) return@post
+            buildSilentTrack(lane)
+        }
+    }
+
+    private fun buildSilentTrack(lane: AudioLane) {
         runCatching {
             val sampleRate = 8_000
             val frames = sampleRate
@@ -1650,15 +1691,28 @@ class MediaButtonBridge(
             // button routing. 0.01 on the nav stream is inaudible and must not duck music.
             track.setVolume(0.01f)
             track.play()
-            silentTrack = track
-        }.onFailure { log("[BTN] silent AVRCP track failed: ${it.message}") }
+            lane.silentTrack = track
+        }.onFailure { failure ->
+            handler.post { log("[BTN] silent AVRCP track failed: ${failure.message}") }
+        }
     }
 
     private fun stopSilentTrack() {
-        runCatching { silentTrack?.pause() }
-        runCatching { silentTrack?.flush() }
-        runCatching { silentTrack?.release() }
-        silentTrack = null
+        val lane = audioLane ?: return
+        lane.handler.post {
+            val track = lane.silentTrack ?: return@post
+            lane.silentTrack = null
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.release() }
+        }
+    }
+
+    /** The track lives with its lane, so a lane still draining after [stop] never touches the
+     *  next one's. */
+    private class AudioLane : HandlerThread("MOTO-HUB AVRCP audio") {
+        var silentTrack: AudioTrack? = null
+        val handler: Handler by lazy { Handler(looper) }
     }
 
     /**
