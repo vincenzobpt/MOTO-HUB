@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import io.motohub.android.MainActivity
 import io.motohub.android.R
 import io.motohub.android.encoding.AdaptiveVideoController
 import io.motohub.android.encoding.AvcEncoder
@@ -439,6 +440,7 @@ class ProjectionSessionService : Service() {
             adaptiveJob = serviceScope.launch {
                 while (!stopping) {
                     delay(ADAPTIVE_TICK_MS)
+                    streamingLocks.renewWakeLockIfNeeded()
                     adaptiveVideoController.onTick(
                         encoder = encoder,
                         linkDown = transportUnavailable.get() || recoveryRequested.get(),
@@ -520,11 +522,17 @@ class ProjectionSessionService : Service() {
                         "WATCHDOG",
                         "Mirroring recovery attempt $attempt failed: ${failure.message}"
                     )
+                    ProjectionSourceHealth.noteTrouble(
+                        "Mirroring recovery attempt $attempt failed"
+                    )
                     delay(RECOVERY_RETRY_MILLIS)
                 }
             }
             recoveryRequested.set(false)
             if (!stopping) {
+                ProjectionSourceHealth.noteTrouble(
+                    "Mirroring recovery timed out after $attempt attempt(s)"
+                )
                 fail(
                     "Mirroring recovery timed out after " +
                         "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempt attempt(s))."
@@ -697,6 +705,12 @@ class ProjectionSessionService : Service() {
     }
 
     private fun createNotification(): android.app.Notification {
+        val openApp = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(getString(R.string.projection_notification_title))
@@ -707,6 +721,8 @@ class ProjectionSessionService : Service() {
                 getString(R.string.projection_notification_text)
             }
         )
+        .setContentIntent(openApp)
+        .setOnlyAlertOnce(true)
         .setOngoing(true)
 
         if (::displayDimmer.isInitialized && displayDimmer.isDimmed) {
