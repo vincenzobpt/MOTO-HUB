@@ -7,6 +7,7 @@ import io.motohub.android.i18n.motoHubText
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,15 +18,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -51,6 +60,13 @@ fun ApplicationLogScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    var levelFilter by rememberSaveable { mutableStateOf(LogLevelFilter.ALL) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val counts = remember(events) { countLogLevels(events) }
+    val filteredEvents = remember(events, levelFilter, searchQuery) {
+        filterApplicationLogs(events, levelFilter, searchQuery)
+    }
+
     MotoHubBackground(Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -58,7 +74,7 @@ fun ApplicationLogScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MotoHubHeader(
                 modifier = Modifier.fillMaxWidth(),
@@ -87,8 +103,50 @@ fun ApplicationLogScreen(
                     Text(motoHubText("Clear"))
                 }
             }
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(motoHubText("Filter by source or text (e.g. WATCHDOG, fps)")) },
+                singleLine = true,
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        TextButton(onClick = { searchQuery = "" }) {
+                            Text(motoHubText("Clear"))
+                        }
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = levelFilter == LogLevelFilter.ALL,
+                    onClick = { levelFilter = LogLevelFilter.ALL },
+                    label = { Text(motoHubText("All (%1\$d)", counts.total)) }
+                )
+                FilterChip(
+                    selected = levelFilter == LogLevelFilter.WARNINGS_AND_ERRORS,
+                    onClick = { levelFilter = LogLevelFilter.WARNINGS_AND_ERRORS },
+                    label = { Text(motoHubText("Warn+ (%1\$d)", counts.warningsAndErrors)) }
+                )
+                FilterChip(
+                    selected = levelFilter == LogLevelFilter.ERRORS_ONLY,
+                    onClick = { levelFilter = LogLevelFilter.ERRORS_ONLY },
+                    label = { Text(motoHubText("Errors (%1\$d)", counts.errors)) }
+                )
+            }
             Text(
-                motoHubText("%1\$d entries  /  newest first", events.size),
+                if (filteredEvents.size == events.size) {
+                    motoHubText("%1\$d entries  /  newest first", events.size)
+                } else {
+                    motoHubText("%1\$d of %2\$d entries  /  newest first", filteredEvents.size, events.size)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontFamily = FontFamily.Monospace
@@ -104,8 +162,15 @@ fun ApplicationLogScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else if (filteredEvents.isEmpty()) {
+                    item {
+                        Text(
+                            motoHubText("No entries match the current filter."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                items(events.asReversed(), key = { it.sequence }) {
+                items(filteredEvents.asReversed(), key = { it.sequence }) {
                     LogEntryCard(it)
                 }
             }
