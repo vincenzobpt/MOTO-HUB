@@ -107,6 +107,7 @@ class ProjectionSessionService : Service() {
     /** Whether this dash is taking the stream at all, as opposed to whether the link is alive. */
     private var deliveryProbe = VideoDeliveryProbe()
     private val videoStreamStartRequested = AtomicBoolean(false)
+    private val recoveryStreamGate = RecoveryStreamGate()
     /**
      * Guards [startCapture] against duplicate concurrent starts. [mediaProjection] is
      * only assigned near the end of [startCapture] (after the T-Box handshake, which can
@@ -199,6 +200,7 @@ class ProjectionSessionService : Service() {
             ?: return fail("No T-Box session is ready. Reconnect the motorcycle before sharing.")
         tBoxHandle = handle
         TBoxSessionRegistry.claim(SESSION_CONSUMER)
+        recoveryStreamGate.resetSession()
         observeActiveSession(handle)
         val geometryStore = TBoxDisplayGeometryStore(this)
         val savedArea = geometryStore.load(handle.motorcycle.ssid)?.let { geometry ->
@@ -576,8 +578,22 @@ class ProjectionSessionService : Service() {
         TBoxSessionRegistry.install(recoveredHandle)
         recoveryKeptLink = false
         TBoxSessionRegistry.claim(SESSION_CONSUMER)
+        recoveryStreamGate.beginRecoveryAttempt()
         observeActiveSession(recoveredHandle)
         recoveredHandle.transport.start(host).getOrThrow()
+        when (val outcome = recoveryStreamGate.awaitStreamStart(RECOVERY_STREAM_START_TIMEOUT_MS)) {
+            RecoveryStreamOutcome.Started,
+            RecoveryStreamOutcome.Skipped -> Unit
+            is RecoveryStreamOutcome.TransportFailed ->
+                throw IllegalStateException(
+                    "Recovered transport failed before STREAM_START: ${outcome.reason}"
+                )
+            RecoveryStreamOutcome.TimedOut ->
+                throw SilentRecoveryException(
+                    "Dashboard did not send STREAM_START within " +
+                        "${RECOVERY_STREAM_START_TIMEOUT_MS / 1_000L}s; escalating recovery."
+                )
+        }
     }
 
     private fun observeActiveSession(handle: TBoxSessionHandle) {
@@ -595,13 +611,22 @@ class ProjectionSessionService : Service() {
                         )
                     }
                     TBoxEvent.VideoStreamStart -> {
+                        recoveryStreamGate.onStreamStarted()
                         adaptiveVideoController.onStreamStarted(encoder)
                         videoStreamStartRequested.set(true)
                         encoder?.requestSyncFrame("TFT consumer requested mirroring video")
                     }
                     is TBoxEvent.Warning -> ProjectionEventLog.record("T-BOX", event.message)
-                    is TBoxEvent.FatalError -> onTBoxFailureEvent("T-Box error: ${event.message}")
-                    TBoxEvent.Stopped -> onTBoxFailureEvent("The T-Box ended the session.")
+                    is TBoxEvent.FatalError -> {
+                        val message = "T-Box error: ${event.message}"
+                        recoveryStreamGate.onTransportFailed(message)
+                        onTBoxFailureEvent(message)
+                    }
+                    TBoxEvent.Stopped -> {
+                        val message = "The T-Box ended the session."
+                        recoveryStreamGate.onTransportFailed(message)
+                        onTBoxFailureEvent(message)
+                    }
                     is TBoxEvent.VideoArea -> Unit
                     is TBoxEvent.Touch -> Unit
                 }
@@ -647,6 +672,7 @@ class ProjectionSessionService : Service() {
         recoveryJob = null
         recoveryRequested.set(false)
         videoStreamStartRequested.set(false)
+        recoveryStreamGate.resetSession()
         mainHandler.removeCallbacks(autoDimRunnable)
         displayDimmer.restore()
         streamingLocks.release()
@@ -804,6 +830,8 @@ class ProjectionSessionService : Service() {
         private const val NETWORK_REJOIN_WAIT_MILLIS = 75_000L
         private const val RECOVERY_RETRY_MILLIS = 5_000L
         private const val RECOVERY_GIVE_UP_MILLIS = 120_000L
+        private const val RECOVERY_STREAM_START_TIMEOUT_MS = 15_000L
+        private const val ESCALATED_LINK_SETTLE_MS = 1_500L
 
         /**
          * Returns false when Android refuses the start instead of letting the refusal crash the
