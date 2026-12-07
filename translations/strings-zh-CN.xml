@@ -2010,4 +2010,36 @@
     <string name="legacy_dashboard_navigation_and_trips_the_free_app_that_141e7bbe">仪表盘、导航和行程 —— 替代本应用的免费应用</string>
     <string name="legacy_less_8775b50b">收起 ▲</string>
     <string name="legacy_details_1d7b33e">详情 ▼</string>
+    <!-- Added 2026-12-07: access add-on guide, AI provider, handlebar, dash clock E/L, connection errors -->
+    <string name="legacy_android_auto_connected_but_never_sent_the_pictur_5f6acdbf">Android Auto 已连接，但始终没有发送画面：它的车机服务卡住了。打开 Android Auto 应用的设置，打开右上角的三点菜单，选择“停止车机服务”，然后再选择“启动车机服务”。如果仍然没有画面，请强行停止 Android Auto（手机“设置”、“应用”、Android Auto、“强行停止”），再启动一次车机服务。保持手机解锁，并接受 Android Auto 在手机上提出的所有请求。让 MOTO-HUB 保持运行：它会自动重新连接。</string>
+    <string name="legacy_myspin_motorcycles_found_fe290ef2">发现的 mySPIN 摩托车</string>
+    <string name="legacy_add_1_s_b694a6ba">添加 %1$s</string>
+    <string name="legacy_paired_over_bluetooth_6fdc9029">已通过 Bluetooth 配对</string>
+    <string name="legacy_on_the_dash_57c61f22">仪表盘上</string>
+    <string name="legacy_which_kove_is_this_f754875">这是哪款 KOVE？</string>
+    <string name="legacy_1_s_has_a_kove_dashboard_every_kove_dashboard_lo_2c953d1e">%1$s 配备 KOVE 仪表盘。在手机看来所有 KOVE 仪表盘都一样，但屏幕形状各不相同，因此 MOTO-HUB 需要知道型号才能正确填满屏幕。以后可在车库中更改。</string>
+    <string name="legacy_wide_landscape_screen_8a633efe">宽幅横屏</string>
+    <string name="legacy_tall_portrait_screen_2e8d633e">瘦长竖屏</string>
+    <string name="legacy_a_ducati_multistrada_v4_a_suzuki_gsx_s1000gt_gx__ab66231f">Ducati Multistrada V4、Suzuki GSX-S1000GT/GX、Kawasaki Ninja H2 SX 或配备 10.25 英寸 TFT 的 BMW（测试中）会自行通过蓝牙交出其 Wi-Fi 信息。请先在手机蓝牙设置中配对摩托车，然后输入它在那里显示的蓝牙名称。Ducati 或 Suzuki 车型请在仪表上选择 Ducati Connect 或 mySPIN 进行连接。</string>
+    <string name="legacy_bluetooth_name_of_the_paired_motorcycle_82ce6583">已配对摩托车的蓝牙名称</string>
+    <string name="legacy_choose_from_paired_devices_93f483">从已配对设备中选择</string>
+    <string name="legacy_this_eylink_pairing_code_does_not_name_the_dashb_f9684b19">此 EyLink 配对码未指明仪表盘。请从仪表盘的连接界面重新扫描该码。</string>
+    <string name="legacy_no_dashboard_answered_on_the_network_this_phone__29f94295">这部手机开设的网络上没有仪表盘响应。请检查仪表盘是否已加入该网络，然后重新连接。</string>
+    <string name="legacy_myspin_motorcycles_dccd4fd0">mySPIN 摩托车</string>
+    <string name="legacy_1_s_found_2_s_5f115e3f">发现 %1$s：%2$s</string>
+    <string name="legacy_tap_to_add_it_to_moto_hub_2783be32">点按即可添加到 MOTO-HUB。</string>
+    <string name="legacy_the_dash_opened_1_s_asking_it_for_its_wi_fi_e87ff535">仪表已打开 %1$s；正在向它请求 Wi-Fi 信息。</string>
+    <string name="legacy_the_tft_did_not_accept_the_bluetooth_connection__2d1e64f1">TFT 在 %1$d 分钟内未接受蓝牙连接。请保持摩托车与这部手机的媒体连接，并关闭 BMW Motorrad Connected 应用。</string>
+    <string name="legacy_connected_to_the_tft_over_bluetooth_asking_it_fo_bcb6c35f">已通过蓝牙连接到 TFT；正在向它请求其 Wi-Fi。</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_connecting_t_918502e9">摩托车已连接到这部手机；正在通过蓝牙连接 TFT。</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__9c00ca39">车辆已连接到本手机。在仪表上打开 mySPIN，然后用车把按键确认。</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__ac520fe2">车辆已连接到本手机。在仪表上操作：Setting 菜单 → Ducati Connect，然后用车把按键确认。</string>
+    <string name="legacy_waiting_for_the_bike_it_is_not_connected_to_this_d1f9b861">正在等待车辆：它尚未通过蓝牙连接到本手机。请打开车辆电源，等待仪表上出现手机图标。</string>
+    <string name="legacy_1_s_is_ready_open_moto_hub_to_start_4939591a">%1$s 已就绪：打开 MOTO-HUB 开始</string>
+    <string name="legacy_motorcycle_connected_waiting_for_1_s_on_the_dash_5e749347">摩托车已连接：等待仪表上的 %1$s</string>
+    <string name="legacy_waiting_for_the_motorcycle_s_dash_on_bluetooth_c04b8611">正在等待摩托车仪表的蓝牙连接</string>
+    <string name="legacy_bike_link_running_65b2c958">摩托车连接运行中</string>
+    <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">这部手机上的另一个应用占用了 Wi-Fi Direct 群组“%1$s”。请关闭那个应用，或关闭再打开 Wi-Fi，然后重新连接。</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">正在重新连接摩托车的 Wi-Fi</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_be74b150">正在重新连接摩托车</string>
 </resources>

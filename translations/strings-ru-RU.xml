@@ -2009,4 +2009,36 @@
     <string name="legacy_dashboard_navigation_and_trips_the_free_app_that_141e7bbe">Приборная панель, навигация и путешествия — бесплатное приложение, заменяющее это</string>
     <string name="legacy_less_8775b50b">Свернуть ▲</string>
     <string name="legacy_details_1d7b33e">Подробнее ▼</string>
+    <!-- Added 2026-12-07: access add-on guide, AI provider, handlebar, dash clock E/L, connection errors -->
+    <string name="legacy_android_auto_connected_but_never_sent_the_pictur_5f6acdbf">Android Auto подключился, но так и не отправил изображение: его head unit server завис. Откройте настройки приложения Android Auto, откройте меню из трёх точек в правом верхнем углу и выберите «Stop head unit server», затем снова «Start head unit server». Если по-прежнему ничего не видно, принудительно остановите Android Auto (Настройки телефона, Приложения, Android Auto, Остановить) и ещё раз запустите head unit server. Держите телефон разблокированным и подтверждайте на телефоне всё, что запрашивает Android Auto. Оставьте MOTO-HUB запущенным: он переподключится сам.</string>
+    <string name="legacy_myspin_motorcycles_found_fe290ef2">НАЙДЕННЫЕ МОТОЦИКЛЫ MYSPIN</string>
+    <string name="legacy_add_1_s_b694a6ba">Добавить %1$s</string>
+    <string name="legacy_paired_over_bluetooth_6fdc9029">Сопряжён по Bluetooth</string>
+    <string name="legacy_on_the_dash_57c61f22">НА ПРИБОРНОЙ ПАНЕЛИ</string>
+    <string name="legacy_which_kove_is_this_f754875">Какая это модель KOVE?</string>
+    <string name="legacy_1_s_has_a_kove_dashboard_every_kove_dashboard_lo_2c953d1e">У %1$s приборная панель KOVE. Для телефона все панели KOVE выглядят одинаково, но их экраны имеют разную форму, поэтому MOTO-HUB нужно знать модель, чтобы правильно заполнить экран. Вы можете изменить это позже в «Гараже».</string>
+    <string name="legacy_wide_landscape_screen_8a633efe">Широкий горизонтальный экран</string>
+    <string name="legacy_tall_portrait_screen_2e8d633e">Высокий вертикальный экран</string>
+    <string name="legacy_a_ducati_multistrada_v4_a_suzuki_gsx_s1000gt_gx__ab66231f">Ducati Multistrada V4, Suzuki GSX-S1000GT/GX, Kawasaki Ninja H2 SX или BMW с 10,25-дюймовым TFT (тестируется) сами передают свою сеть Wi-Fi по Bluetooth. Сначала выполните сопряжение мотоцикла в настройках Bluetooth телефона, затем введите имя Bluetooth, которое он там имеет. На Ducati или Suzuki для подключения выберите на приборной панели Ducati Connect или mySPIN.</string>
+    <string name="legacy_bluetooth_name_of_the_paired_motorcycle_82ce6583">Имя Bluetooth сопряжённого мотоцикла</string>
+    <string name="legacy_choose_from_paired_devices_93f483">Выбрать из сопряжённых устройств</string>
+    <string name="legacy_this_eylink_pairing_code_does_not_name_the_dashb_f9684b19">Этот код сопряжения EyLink не указывает приборную панель. Отсканируйте код снова с экрана подключения приборной панели.</string>
+    <string name="legacy_no_dashboard_answered_on_the_network_this_phone__29f94295">Ни одна приборная панель не ответила в сети, которую раздаёт этот телефон. Проверьте, что панель подключилась к ней, и подключитесь снова.</string>
+    <string name="legacy_myspin_motorcycles_dccd4fd0">Мотоциклы mySPIN</string>
+    <string name="legacy_1_s_found_2_s_5f115e3f">Найден %1$s: %2$s</string>
+    <string name="legacy_tap_to_add_it_to_moto_hub_2783be32">Нажмите, чтобы добавить его в MOTO-HUB.</string>
+    <string name="legacy_the_dash_opened_1_s_asking_it_for_its_wi_fi_e87ff535">Приборная панель открыла %1$s; запрашиваю её Wi-Fi.</string>
+    <string name="legacy_the_tft_did_not_accept_the_bluetooth_connection__2d1e64f1">TFT не принял подключение Bluetooth за %1$d мин. Оставьте мотоцикл подключённым к этому телефону для мультимедиа и закройте приложение BMW Motorrad Connected.</string>
+    <string name="legacy_connected_to_the_tft_over_bluetooth_asking_it_fo_bcb6c35f">Подключено к TFT по Bluetooth; запрашиваю его Wi-Fi.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_connecting_t_918502e9">Мотоцикл подключён к этому телефону; подключаюсь к TFT по Bluetooth.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__9c00ca39">Мотоцикл подключён к этому телефону. На приборной панели откройте mySPIN, затем подтвердите кнопкой на руле.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__ac520fe2">Мотоцикл подключён к этому телефону. На приборной панели: меню Setting → Ducati Connect, затем подтвердите кнопкой на руле.</string>
+    <string name="legacy_waiting_for_the_bike_it_is_not_connected_to_this_d1f9b861">Ожидание мотоцикла: он ещё не подключён к этому телефону по Bluetooth. Включите его и дождитесь значка телефона на приборной панели.</string>
+    <string name="legacy_1_s_is_ready_open_moto_hub_to_start_4939591a">%1$s готов: откройте MOTO-HUB, чтобы начать</string>
+    <string name="legacy_motorcycle_connected_waiting_for_1_s_on_the_dash_5e749347">Мотоцикл подключён: ожидание %1$s на приборной панели</string>
+    <string name="legacy_waiting_for_the_motorcycle_s_dash_on_bluetooth_c04b8611">Ожидание приборной панели мотоцикла по Bluetooth</string>
+    <string name="legacy_bike_link_running_65b2c958">Связь с мотоциклом активна</string>
+    <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Другое приложение на этом телефоне удерживает группу Wi-Fi Direct «%1$s». Закройте это приложение или выключите и включите Wi-Fi, затем подключитесь снова.</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Повторное подключение к Wi-Fi мотоцикла</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Повторное подключение к мотоциклу</string>
 </resources>

@@ -2009,4 +2009,36 @@
     <string name="legacy_dashboard_navigation_and_trips_the_free_app_that_141e7bbe">Dashboard, navigation and trips - the free app that replaces this one</string>
     <string name="legacy_less_8775b50b">Less ▲</string>
     <string name="legacy_details_1d7b33e">Details ▼</string>
+    <!-- Added 2026-12-07: access add-on guide, AI provider, handlebar, dash clock E/L, connection errors -->
+    <string name="legacy_android_auto_connected_but_never_sent_the_pictur_5f6acdbf">Android Auto connected but never sent the picture: its head unit server is stuck. Open the Android Auto app\'s settings, open the three-dot menu at the top right and choose \"Stop head unit server\", then \"Start head unit server\" again. If it still shows nothing, force-stop Android Auto (phone Settings, Apps, Android Auto, Force stop) and start the head unit server once more. Keep the phone unlocked and accept anything Android Auto asks on the phone. Leave MOTO-HUB running: it reconnects on its own.</string>
+    <string name="legacy_myspin_motorcycles_found_fe290ef2">MYSPIN MOTORCYCLES FOUND</string>
+    <string name="legacy_add_1_s_b694a6ba">Add %1$s</string>
+    <string name="legacy_paired_over_bluetooth_6fdc9029">Paired over Bluetooth</string>
+    <string name="legacy_on_the_dash_57c61f22">ON THE DASH</string>
+    <string name="legacy_which_kove_is_this_f754875">Which KOVE is this?</string>
+    <string name="legacy_1_s_has_a_kove_dashboard_every_kove_dashboard_lo_2c953d1e">%1$s has a KOVE dashboard. Every KOVE dashboard looks the same to the phone, but their screens have different shapes, so MOTO-HUB needs to know the model to fill the screen correctly. You can change it later in the Garage.</string>
+    <string name="legacy_wide_landscape_screen_8a633efe">Wide landscape screen</string>
+    <string name="legacy_tall_portrait_screen_2e8d633e">Tall portrait screen</string>
+    <string name="legacy_a_ducati_multistrada_v4_a_suzuki_gsx_s1000gt_gx__ab66231f">A Ducati Multistrada V4, a Suzuki GSX-S1000GT/GX, a Kawasaki Ninja H2 SX or a BMW with the 10.25-inch TFT (in testing) hands its Wi-Fi over on Bluetooth by itself. Pair the motorcycle in the phone\'s Bluetooth settings first, then type the Bluetooth name it has there. On a Ducati or a Suzuki, choose Ducati Connect or mySPIN on the dash to connect.</string>
+    <string name="legacy_bluetooth_name_of_the_paired_motorcycle_82ce6583">Bluetooth name of the paired motorcycle</string>
+    <string name="legacy_choose_from_paired_devices_93f483">Choose from paired devices</string>
+    <string name="legacy_this_eylink_pairing_code_does_not_name_the_dashb_f9684b19">This EyLink pairing code does not name the dashboard. Scan the code again from the dashboard\'s connection screen.</string>
+    <string name="legacy_no_dashboard_answered_on_the_network_this_phone__29f94295">No dashboard answered on the network this phone is hosting. Check that the dash has joined it, then connect again.</string>
+    <string name="legacy_myspin_motorcycles_dccd4fd0">mySPIN motorcycles</string>
+    <string name="legacy_1_s_found_2_s_5f115e3f">%1$s found: %2$s</string>
+    <string name="legacy_tap_to_add_it_to_moto_hub_2783be32">Tap to add it to MOTO-HUB.</string>
+    <string name="legacy_the_dash_opened_1_s_asking_it_for_its_wi_fi_e87ff535">The dash opened %1$s; asking it for its Wi-Fi.</string>
+    <string name="legacy_the_tft_did_not_accept_the_bluetooth_connection__2d1e64f1">The TFT did not accept the Bluetooth connection in %1$d min. Keep the bike connected to this phone for media, and close the BMW Motorrad Connected app.</string>
+    <string name="legacy_connected_to_the_tft_over_bluetooth_asking_it_fo_bcb6c35f">Connected to the TFT over Bluetooth; asking it for its Wi-Fi.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_connecting_t_918502e9">The bike is connected to this phone; connecting to the TFT over Bluetooth.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__9c00ca39">The bike is connected to this phone. On the dash, open mySPIN, then confirm with the handlebar button.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__ac520fe2">The bike is connected to this phone. On the dash: Setting menu → Ducati Connect, then confirm with the handlebar button.</string>
+    <string name="legacy_waiting_for_the_bike_it_is_not_connected_to_this_d1f9b861">Waiting for the bike: it is not connected to this phone over Bluetooth yet. Switch it on and wait for the phone icon on the dash.</string>
+    <string name="legacy_1_s_is_ready_open_moto_hub_to_start_4939591a">%1$s is ready: open MOTO-HUB to start</string>
+    <string name="legacy_motorcycle_connected_waiting_for_1_s_on_the_dash_5e749347">Motorcycle connected: waiting for %1$s on the dash</string>
+    <string name="legacy_waiting_for_the_motorcycle_s_dash_on_bluetooth_c04b8611">Waiting for the motorcycle\'s dash on Bluetooth</string>
+    <string name="legacy_bike_link_running_65b2c958">Bike link running</string>
+    <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Another app on this phone holds the Wi-Fi Direct group \"%1$s\". Close that app, or turn Wi-Fi off and on, then connect again.</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Reconnecting to the motorcycle\'s Wi-Fi</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Reconnecting to the motorcycle</string>
 </resources>

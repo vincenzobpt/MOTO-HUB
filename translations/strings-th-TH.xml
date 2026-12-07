@@ -2009,4 +2009,36 @@
     <string name="legacy_dashboard_navigation_and_trips_the_free_app_that_141e7bbe">แดชบอร์ด การนำทาง และการเดินทาง - แอปฟรีที่มาแทนแอปนี้</string>
     <string name="legacy_less_8775b50b">ย่อ ▲</string>
     <string name="legacy_details_1d7b33e">รายละเอียด ▼</string>
+    <!-- Added 2026-12-07: access add-on guide, AI provider, handlebar, dash clock E/L, connection errors -->
+    <string name="legacy_android_auto_connected_but_never_sent_the_pictur_5f6acdbf">Android Auto เชื่อมต่อแล้วแต่ไม่เคยส่งภาพ: head unit server ค้างอยู่ เปิดการตั้งค่าของแอป Android Auto เปิดเมนูสามจุดที่มุมขวาบนแล้วเลือก \"Stop head unit server\" จากนั้นเลือก \"Start head unit server\" อีกครั้ง หากยังไม่มีอะไรแสดง ให้บังคับหยุด Android Auto (การตั้งค่าโทรศัพท์, แอป, Android Auto, บังคับหยุด) แล้วเริ่ม head unit server อีกครั้ง ปลดล็อกโทรศัพท์ไว้และยอมรับทุกอย่างที่ Android Auto ถามบนโทรศัพท์ ปล่อยให้ MOTO-HUB ทำงานต่อไป: แอปจะเชื่อมต่อใหม่เอง</string>
+    <string name="legacy_myspin_motorcycles_found_fe290ef2">พบมอเตอร์ไซค์ MYSPIN</string>
+    <string name="legacy_add_1_s_b694a6ba">เพิ่ม %1$s</string>
+    <string name="legacy_paired_over_bluetooth_6fdc9029">จับคู่ผ่าน Bluetooth แล้ว</string>
+    <string name="legacy_on_the_dash_57c61f22">บนแดชบอร์ด</string>
+    <string name="legacy_which_kove_is_this_f754875">KOVE รุ่นไหน</string>
+    <string name="legacy_1_s_has_a_kove_dashboard_every_kove_dashboard_lo_2c953d1e">%1$s ใช้แดชบอร์ด KOVE โทรศัพท์เห็นแดชบอร์ด KOVE ทุกตัวเหมือนกันหมด แต่หน้าจอมีรูปทรงต่างกัน MOTO-HUB จึงต้องรู้รุ่นเพื่อแสดงภาพให้เต็มจออย่างถูกต้อง เปลี่ยนภายหลังได้ใน Garage</string>
+    <string name="legacy_wide_landscape_screen_8a633efe">จอแนวนอนแบบกว้าง</string>
+    <string name="legacy_tall_portrait_screen_2e8d633e">จอแนวตั้งแบบสูง</string>
+    <string name="legacy_a_ducati_multistrada_v4_a_suzuki_gsx_s1000gt_gx__ab66231f">Ducati Multistrada V4, Suzuki GSX-S1000GT/GX, Kawasaki Ninja H2 SX หรือ BMW ที่มีจอ TFT 10.25 นิ้ว (อยู่ระหว่างทดสอบ) ส่งข้อมูล Wi-Fi ผ่าน Bluetooth ได้เอง จับคู่มอเตอร์ไซค์ในการตั้งค่า Bluetooth ของโทรศัพท์ก่อน แล้วพิมพ์ชื่อ Bluetooth ที่แสดงในนั้น สำหรับ Ducati หรือ Suzuki ให้เลือก Ducati Connect หรือ mySPIN บนหน้าปัดเพื่อเชื่อมต่อ</string>
+    <string name="legacy_bluetooth_name_of_the_paired_motorcycle_82ce6583">ชื่อ Bluetooth ของมอเตอร์ไซค์ที่จับคู่</string>
+    <string name="legacy_choose_from_paired_devices_93f483">เลือกจากอุปกรณ์ที่จับคู่ไว้</string>
+    <string name="legacy_this_eylink_pairing_code_does_not_name_the_dashb_f9684b19">รหัสจับคู่ EyLink นี้ไม่ได้ระบุแดชบอร์ด สแกนรหัสอีกครั้งจากหน้าจอการเชื่อมต่อของแดชบอร์ด</string>
+    <string name="legacy_no_dashboard_answered_on_the_network_this_phone__29f94295">ไม่มีแดชบอร์ดตอบกลับบนเครือข่ายที่โทรศัพท์เครื่องนี้เปิดอยู่ ตรวจสอบว่าแดชบอร์ดเข้าร่วมเครือข่ายแล้ว จากนั้นเชื่อมต่ออีกครั้ง</string>
+    <string name="legacy_myspin_motorcycles_dccd4fd0">มอเตอร์ไซค์ mySPIN</string>
+    <string name="legacy_1_s_found_2_s_5f115e3f">พบ %1$s: %2$s</string>
+    <string name="legacy_tap_to_add_it_to_moto_hub_2783be32">แตะเพื่อเพิ่มลงใน MOTO-HUB</string>
+    <string name="legacy_the_dash_opened_1_s_asking_it_for_its_wi_fi_e87ff535">หน้าปัดเปิด %1$s แล้ว กำลังขอข้อมูล Wi-Fi</string>
+    <string name="legacy_the_tft_did_not_accept_the_bluetooth_connection__2d1e64f1">TFT ไม่ยอมรับการเชื่อมต่อ Bluetooth ภายใน %1$d นาที ให้รถเชื่อมต่อกับโทรศัพท์นี้สำหรับสื่อต่อไป และปิดแอป BMW Motorrad Connected</string>
+    <string name="legacy_connected_to_the_tft_over_bluetooth_asking_it_fo_bcb6c35f">เชื่อมต่อกับ TFT ผ่าน Bluetooth แล้ว กำลังขอข้อมูล Wi-Fi จากจอ</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_connecting_t_918502e9">รถเชื่อมต่อกับโทรศัพท์นี้แล้ว กำลังเชื่อมต่อกับ TFT ผ่าน Bluetooth</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__9c00ca39">รถเชื่อมต่อกับโทรศัพท์เครื่องนี้แล้ว บนหน้าปัด เปิด mySPIN แล้วยืนยันด้วยปุ่มบนแฮนด์</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__ac520fe2">รถเชื่อมต่อกับโทรศัพท์เครื่องนี้แล้ว บนหน้าปัด: Setting menu → Ducati Connect แล้วยืนยันด้วยปุ่มบนแฮนด์</string>
+    <string name="legacy_waiting_for_the_bike_it_is_not_connected_to_this_d1f9b861">กำลังรอรถ: รถยังไม่ได้เชื่อมต่อกับโทรศัพท์เครื่องนี้ผ่าน Bluetooth เปิดรถแล้วรอจนไอคอนโทรศัพท์ขึ้นบนหน้าปัด</string>
+    <string name="legacy_1_s_is_ready_open_moto_hub_to_start_4939591a">%1$s พร้อมแล้ว: เปิด MOTO-HUB เพื่อเริ่ม</string>
+    <string name="legacy_motorcycle_connected_waiting_for_1_s_on_the_dash_5e749347">เชื่อมต่อมอเตอร์ไซค์แล้ว: กำลังรอ %1$s บนหน้าปัด</string>
+    <string name="legacy_waiting_for_the_motorcycle_s_dash_on_bluetooth_c04b8611">กำลังรอหน้าปัดของมอเตอร์ไซค์ผ่าน Bluetooth</string>
+    <string name="legacy_bike_link_running_65b2c958">การเชื่อมต่อกับรถกำลังทำงาน</string>
+    <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">แอปอื่นในโทรศัพท์เครื่องนี้ครองกลุ่ม Wi-Fi Direct \"%1$s\" อยู่ ปิดแอปนั้น หรือปิดแล้วเปิด Wi-Fi ใหม่ จากนั้นเชื่อมต่ออีกครั้ง</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">กำลังเชื่อมต่อกับ Wi-Fi ของมอเตอร์ไซค์ใหม่</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_be74b150">กำลังเชื่อมต่อกับมอเตอร์ไซค์อีกครั้ง</string>
 </resources>

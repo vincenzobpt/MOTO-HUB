@@ -1424,4 +1424,36 @@
     <string name="legacy_dashboard_navigation_and_trips_the_free_app_that_141e7bbe">Cruscotto, navigazione e viaggi - l\'app gratuita che sostituisce questa</string>
     <string name="legacy_less_8775b50b">Meno ▲</string>
     <string name="legacy_details_1d7b33e">Dettagli ▼</string>
+    <!-- Added 2026-12-07: access add-on guide, AI provider, handlebar, dash clock E/L, connection errors -->
+    <string name="legacy_android_auto_connected_but_never_sent_the_pictur_5f6acdbf">Android Auto si è collegato ma non ha mai inviato l\'immagine: il suo server unità principale è bloccato. Apri le impostazioni dell\'app Android Auto, apri il menu a tre puntini in alto a destra e scegli \"Arresta server unità principale\", poi di nuovo \"Avvia server unità principale\". Se ancora non si vede nulla, forza l\'arresto di Android Auto (Impostazioni del telefono, App, Android Auto, Forza interruzione) e avvia ancora una volta il server unità principale. Tieni il telefono sbloccato e accetta tutto ciò che Android Auto chiede sul telefono. Lascia MOTO-HUB in esecuzione: si ricollega da solo.</string>
+    <string name="legacy_myspin_motorcycles_found_fe290ef2">MOTO MYSPIN TROVATE</string>
+    <string name="legacy_add_1_s_b694a6ba">Aggiungi %1$s</string>
+    <string name="legacy_paired_over_bluetooth_6fdc9029">Abbinato via Bluetooth</string>
+    <string name="legacy_on_the_dash_57c61f22">SUL CRUSCOTTO</string>
+    <string name="legacy_which_kove_is_this_f754875">Quale KOVE è?</string>
+    <string name="legacy_1_s_has_a_kove_dashboard_every_kove_dashboard_lo_2c953d1e">%1$s ha un cruscotto KOVE. Per il telefono tutti i cruscotti KOVE sono uguali, ma gli schermi hanno forme diverse: a MOTO-HUB serve il modello per riempire lo schermo nel modo giusto. Potrai cambiarlo in seguito nel Garage.</string>
+    <string name="legacy_wide_landscape_screen_8a633efe">Schermo largo orizzontale</string>
+    <string name="legacy_tall_portrait_screen_2e8d633e">Schermo alto verticale</string>
+    <string name="legacy_a_ducati_multistrada_v4_a_suzuki_gsx_s1000gt_gx__ab66231f">Una Ducati Multistrada V4, una Suzuki GSX-S1000GT/GX, una Kawasaki Ninja H2 SX o una BMW con il TFT da 10,25 pollici (in prova) passa da sola la sua rete Wi-Fi via Bluetooth. Prima abbina la moto nelle impostazioni Bluetooth del telefono, poi scrivi il nome Bluetooth che ha lì. Su una Ducati o una Suzuki, per collegarti scegli Ducati Connect o mySPIN sul cruscotto.</string>
+    <string name="legacy_bluetooth_name_of_the_paired_motorcycle_82ce6583">Nome Bluetooth della moto abbinata</string>
+    <string name="legacy_choose_from_paired_devices_93f483">Scegli tra i dispositivi abbinati</string>
+    <string name="legacy_this_eylink_pairing_code_does_not_name_the_dashb_f9684b19">Questo codice di abbinamento EyLink non indica il cruscotto. Scansiona di nuovo il codice dalla schermata di connessione del cruscotto.</string>
+    <string name="legacy_no_dashboard_answered_on_the_network_this_phone__29f94295">Nessun cruscotto ha risposto sulla rete creata da questo telefono. Controlla che il cruscotto vi si sia collegato, poi connettiti di nuovo.</string>
+    <string name="legacy_myspin_motorcycles_dccd4fd0">Moto mySPIN</string>
+    <string name="legacy_1_s_found_2_s_5f115e3f">%1$s trovata: %2$s</string>
+    <string name="legacy_tap_to_add_it_to_moto_hub_2783be32">Tocca per aggiungerla a MOTO-HUB.</string>
+    <string name="legacy_the_dash_opened_1_s_asking_it_for_its_wi_fi_e87ff535">Il cruscotto ha aperto %1$s; gli chiedo il suo Wi-Fi.</string>
+    <string name="legacy_the_tft_did_not_accept_the_bluetooth_connection__2d1e64f1">Il TFT non ha accettato la connessione Bluetooth in %1$d min. Tieni la moto collegata a questo telefono per i media e chiudi l\'app BMW Motorrad Connected.</string>
+    <string name="legacy_connected_to_the_tft_over_bluetooth_asking_it_fo_bcb6c35f">Collegato al TFT via Bluetooth; gli chiedo il suo Wi-Fi.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_connecting_t_918502e9">La moto è collegata a questo telefono; collegamento al TFT via Bluetooth.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__9c00ca39">La moto è collegata a questo telefono. Sul cruscotto apri mySPIN, poi conferma con il tasto sul manubrio.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__ac520fe2">La moto è collegata a questo telefono. Sul cruscotto: menu Setting → Ducati Connect, poi conferma con il tasto sul manubrio.</string>
+    <string name="legacy_waiting_for_the_bike_it_is_not_connected_to_this_d1f9b861">In attesa della moto: non è ancora collegata a questo telefono via Bluetooth. Accendila e aspetta l\'icona del telefono sul cruscotto.</string>
+    <string name="legacy_1_s_is_ready_open_moto_hub_to_start_4939591a">%1$s è pronto: apri MOTO-HUB per iniziare</string>
+    <string name="legacy_motorcycle_connected_waiting_for_1_s_on_the_dash_5e749347">Moto collegata: in attesa di %1$s sul cruscotto</string>
+    <string name="legacy_waiting_for_the_motorcycle_s_dash_on_bluetooth_c04b8611">In attesa del cruscotto della moto via Bluetooth</string>
+    <string name="legacy_bike_link_running_65b2c958">Collegamento alla moto attivo</string>
+    <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Un\'altra app su questo telefono occupa il gruppo Wi-Fi Direct \"%1$s\". Chiudi quell\'app, oppure spegni e riaccendi il Wi-Fi, poi connettiti di nuovo.</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Riconnessione al Wi-Fi della moto</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Riconnessione alla moto</string>
 </resources>

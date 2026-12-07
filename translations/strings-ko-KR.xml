@@ -1995,4 +1995,36 @@
     <string name="legacy_dashboard_navigation_and_trips_the_free_app_that_141e7bbe">대시보드, 내비게이션, 주행 기록 - 이 앱을 대체하는 무료 앱</string>
     <string name="legacy_less_8775b50b">접기 ▲</string>
     <string name="legacy_details_1d7b33e">자세히 ▼</string>
+    <!-- Added 2026-12-07: access add-on guide, AI provider, handlebar, dash clock E/L, connection errors -->
+    <string name="legacy_android_auto_connected_but_never_sent_the_pictur_5f6acdbf">Android Auto가 연결되었지만 화면을 보내지 않았습니다. 헤드 유닛 서버가 멈춘 상태입니다. Android Auto 앱의 설정을 열고 오른쪽 위 점 세 개 메뉴에서 \"헤드 유닛 서버 중지\"를 선택한 다음, 다시 \"헤드 유닛 서버 시작\"을 선택하세요. 그래도 아무것도 표시되지 않으면 Android Auto를 강제 종료하고(휴대폰 설정, 앱, Android Auto, 강제 종료) 헤드 유닛 서버를 한 번 더 시작하세요. 휴대폰 잠금을 해제한 상태로 두고 Android Auto가 휴대폰에서 요청하는 것은 모두 수락하세요. MOTO-HUB는 실행 중인 채로 두세요. 알아서 다시 연결됩니다.</string>
+    <string name="legacy_myspin_motorcycles_found_fe290ef2">찾은 MYSPIN 바이크</string>
+    <string name="legacy_add_1_s_b694a6ba">%1$s 추가</string>
+    <string name="legacy_paired_over_bluetooth_6fdc9029">Bluetooth로 페어링됨</string>
+    <string name="legacy_on_the_dash_57c61f22">계기판에서</string>
+    <string name="legacy_which_kove_is_this_f754875">어떤 KOVE인가요?</string>
+    <string name="legacy_1_s_has_a_kove_dashboard_every_kove_dashboard_lo_2c953d1e">%1$s에는 KOVE 계기판이 있습니다. 휴대폰에서는 모든 KOVE 계기판이 똑같이 보이지만 화면 모양이 달라서, MOTO-HUB가 화면을 올바르게 채우려면 모델을 알아야 합니다. 나중에 차고에서 변경할 수 있습니다.</string>
+    <string name="legacy_wide_landscape_screen_8a633efe">넓은 가로 화면</string>
+    <string name="legacy_tall_portrait_screen_2e8d633e">긴 세로 화면</string>
+    <string name="legacy_a_ducati_multistrada_v4_a_suzuki_gsx_s1000gt_gx__ab66231f">Ducati Multistrada V4, Suzuki GSX-S1000GT/GX, Kawasaki Ninja H2 SX 또는 10.25인치 TFT가 있는 BMW(테스트 중)는 Bluetooth로 Wi-Fi 정보를 스스로 전달합니다. 먼저 휴대폰의 Bluetooth 설정에서 바이크를 페어링한 다음, 그곳에 표시된 Bluetooth 이름을 입력하세요. Ducati나 Suzuki에서는 계기판에서 Ducati Connect 또는 mySPIN을 선택해 연결하세요.</string>
+    <string name="legacy_bluetooth_name_of_the_paired_motorcycle_82ce6583">페어링된 바이크의 블루투스 이름</string>
+    <string name="legacy_choose_from_paired_devices_93f483">페어링된 기기에서 선택</string>
+    <string name="legacy_this_eylink_pairing_code_does_not_name_the_dashb_f9684b19">이 EyLink 페어링 코드에는 대시보드가 지정되어 있지 않습니다. 대시보드의 연결 화면에서 코드를 다시 스캔하세요.</string>
+    <string name="legacy_no_dashboard_answered_on_the_network_this_phone__29f94295">이 휴대폰이 호스팅하는 네트워크에서 응답한 계기판이 없습니다. 계기판이 네트워크에 연결되었는지 확인한 뒤 다시 연결하세요.</string>
+    <string name="legacy_myspin_motorcycles_dccd4fd0">mySPIN 바이크</string>
+    <string name="legacy_1_s_found_2_s_5f115e3f">%1$s 발견: %2$s</string>
+    <string name="legacy_tap_to_add_it_to_moto_hub_2783be32">탭하여 MOTO-HUB에 추가하세요.</string>
+    <string name="legacy_the_dash_opened_1_s_asking_it_for_its_wi_fi_e87ff535">계기판이 %1$s 연결을 열었습니다. Wi-Fi 정보를 요청하는 중입니다.</string>
+    <string name="legacy_the_tft_did_not_accept_the_bluetooth_connection__2d1e64f1">TFT가 %1$d분 안에 Bluetooth 연결을 수락하지 않았습니다. 미디어용으로 바이크를 이 휴대폰에 연결된 상태로 두고 BMW Motorrad Connected 앱을 닫으세요.</string>
+    <string name="legacy_connected_to_the_tft_over_bluetooth_asking_it_fo_bcb6c35f">Bluetooth로 TFT에 연결됨; Wi-Fi 정보를 요청하는 중.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_connecting_t_918502e9">오토바이가 이 휴대폰에 연결됨; Bluetooth로 TFT에 연결하는 중.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__9c00ca39">바이크가 이 휴대폰에 연결되었습니다. 계기판에서 mySPIN을 연 다음 핸들바 버튼으로 확인하세요.</string>
+    <string name="legacy_the_bike_is_connected_to_this_phone_on_the_dash__ac520fe2">바이크가 이 휴대폰에 연결되었습니다. 계기판에서 Setting 메뉴 → Ducati Connect를 선택한 다음 핸들바 버튼으로 확인하세요.</string>
+    <string name="legacy_waiting_for_the_bike_it_is_not_connected_to_this_d1f9b861">바이크를 기다리는 중: 아직 이 휴대폰에 블루투스로 연결되지 않았습니다. 바이크를 켜고 계기판에 휴대폰 아이콘이 표시될 때까지 기다리세요.</string>
+    <string name="legacy_1_s_is_ready_open_moto_hub_to_start_4939591a">%1$s 준비 완료: 시작하려면 MOTO-HUB를 여세요</string>
+    <string name="legacy_motorcycle_connected_waiting_for_1_s_on_the_dash_5e749347">바이크 연결됨: 계기판에서 %1$s 대기 중</string>
+    <string name="legacy_waiting_for_the_motorcycle_s_dash_on_bluetooth_c04b8611">블루투스로 바이크 계기판을 기다리는 중</string>
+    <string name="legacy_bike_link_running_65b2c958">바이크 연결 실행 중</string>
+    <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">이 휴대폰의 다른 앱이 Wi-Fi Direct 그룹 \"%1$s\"을(를) 점유하고 있습니다. 그 앱을 닫거나 Wi-Fi를 껐다 켠 뒤 다시 연결하세요.</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">모터사이클 Wi-Fi에 다시 연결하는 중</string>
+    <string name="legacy_reconnecting_to_the_motorcycle_be74b150">오토바이에 다시 연결 중</string>
 </resources>
