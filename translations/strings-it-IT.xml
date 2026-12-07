@@ -1018,9 +1018,9 @@
     <string name="legacy_hid_mode_also_needs_moto_hub_s_accessibility_ser_c0cdf4cc">La modalità HID richiede anche che il servizio di Accessibilità di MOTO-HUB sia attivo, altrimenti le pressioni non vengono viste.</string>
     <string name="legacy_open_accessibility_settings_a01c954b">Apri le impostazioni di Accessibilità</string>
     <string name="legacy_turn_on_moto_hub_so_handlebar_presses_reach_the__b41c5310">Attiva MOTO-HUB perché le pressioni al manubrio raggiungano l\'app da qualsiasi schermata</string>
-    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">L\'interruttore di MOTO-HUB era grigio? Android lo blocca per le app non installate da uno store, e MOTO-HUB si scarica da GitHub. Apri Informazioni app, tocca ⋮ in alto a destra, scegli \"Consenti impostazioni con restrizioni\", poi torna qui e attiva l\'interruttore.</string>
+    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">L\'interruttore di MOTO-HUB era grigio? Android lo blocca per le app non installate da uno store, e MOTO-HUB si scarica da GitHub. Apri Informazioni app, tocca ⋮ in alto a destra, scegli \"Consenti impostazioni con limitazioni\", poi torna qui e attiva l\'interruttore.</string>
     <string name="legacy_open_app_info_7c77c863">Apri Informazioni app</string>
-    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">Dove si trova \"Consenti impostazioni con restrizioni\"</string>
+    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">Dove si trova \"Consenti impostazioni con limitazioni\"</string>
     <string name="legacy_avrcp_media_keys_f50e20c7">AVRCP (tasti multimediali)</string>
     <string name="legacy_hid_d_pad_a247f04a">HID (D-pad)</string>
     <string name="legacy_default_the_dashboard_sends_bluetooth_media_key__ccbdfbf7">Predefinito. Il cruscotto invia comandi Bluetooth di tasto multimediale per play/pausa, traccia e volume.</string>

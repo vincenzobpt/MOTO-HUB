@@ -1595,9 +1595,9 @@
     <string name="legacy_hid_mode_also_needs_moto_hub_s_accessibility_ser_c0cdf4cc">Режиму HID также нужна включённая специальная возможность (Accessibility Service) MOTO-HUB, иначе нажатия не будут распознаваться.</string>
     <string name="legacy_open_accessibility_settings_a01c954b">Открыть настройки специальных возможностей</string>
     <string name="legacy_turn_on_moto_hub_so_handlebar_presses_reach_the__b41c5310">Включите MOTO-HUB, чтобы нажатия руля доходили до приложения с любого экрана</string>
-    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">Переключатель MOTO-HUB серый и неактивен? Android блокирует его для приложений, установленных не из магазина, а MOTO-HUB скачивается с GitHub. Откройте «Сведения о приложении», нажмите ⋮ в правом верхнем углу, выберите «Разрешить ограниченные настройки», затем вернитесь и включите переключатель.</string>
+    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">Переключатель MOTO-HUB серый и неактивен? Android блокирует его для приложений, установленных не из магазина, а MOTO-HUB скачивается с GitHub. Откройте «Сведения о приложении», нажмите ⋮ в правом верхнем углу, выберите «Разрешить доступ к настройкам», затем вернитесь и включите переключатель.</string>
     <string name="legacy_open_app_info_7c77c863">Открыть сведения о приложении</string>
-    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">Где находится «Разрешить ограниченные настройки»</string>
+    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">Где находится «Разрешить доступ к настройкам»</string>
     <string name="legacy_avrcp_media_keys_f50e20c7">AVRCP (медиаклавиши)</string>
     <string name="legacy_hid_d_pad_a247f04a">HID (D-pad)</string>
     <string name="legacy_default_the_dashboard_sends_bluetooth_media_key__ccbdfbf7">По умолчанию. Приборная панель отправляет команды Bluetooth-медиаклавиш для воспроизведения/паузы, треков и громкости.</string>

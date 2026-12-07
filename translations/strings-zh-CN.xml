@@ -1595,9 +1595,9 @@
     <string name="legacy_hid_mode_also_needs_moto_hub_s_accessibility_ser_c0cdf4cc">HID 模式还需要开启 MOTO-HUB 的无障碍服务，否则按键不会被识别。</string>
     <string name="legacy_open_accessibility_settings_a01c954b">打开无障碍设置</string>
     <string name="legacy_turn_on_moto_hub_so_handlebar_presses_reach_the__b41c5310">请保持 MOTO-HUB 运行，这样在任意界面都能把车把按键传给应用</string>
-    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">MOTO-HUB 的开关是灰色的？Android 会屏蔽非应用商店安装的应用，而 MOTO-HUB 是从 GitHub 下载的。请打开「应用信息」，点击右上角的 ⋮，选择「允许受限设置」，然后返回并打开该开关。</string>
+    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">MOTO-HUB 的开关是灰色的？Android 会屏蔽非应用商店安装的应用，而 MOTO-HUB 是从 GitHub 下载的。请打开「应用信息」，点击右上角的 ⋮，选择「允许受限制的设置」，然后返回并打开该开关。</string>
     <string name="legacy_open_app_info_7c77c863">打开应用信息</string>
-    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">「允许受限设置」在哪里</string>
+    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">「允许受限制的设置」在哪里</string>
     <string name="legacy_avrcp_media_keys_f50e20c7">AVRCP（媒体按键）</string>
     <string name="legacy_hid_d_pad_a247f04a">HID（方向键）</string>
     <string name="legacy_default_the_dashboard_sends_bluetooth_media_key__ccbdfbf7">默认。仪表盘会发送蓝牙媒体键命令，用于播放/暂停、切歌和音量调节。</string>

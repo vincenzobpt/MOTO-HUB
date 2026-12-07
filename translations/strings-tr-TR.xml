@@ -1595,9 +1595,9 @@
     <string name="legacy_hid_mode_also_needs_moto_hub_s_accessibility_ser_c0cdf4cc">HID modu ayrıca MOTO-HUB\'un Erişilebilirlik Hizmeti\'nin açık olmasını gerektirir, yoksa basışlar görülmez.</string>
     <string name="legacy_open_accessibility_settings_a01c954b">Erişilebilirlik ayarlarını aç</string>
     <string name="legacy_turn_on_moto_hub_so_handlebar_presses_reach_the__b41c5310">Gidon basışlarının her ekrandan uygulamaya ulaşması için MOTO-HUB\'u açın</string>
-    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">MOTO-HUB\'un anahtarı soluk mu görünüyordu? Android bunu mağazadan kurulmamış uygulamalar için engeller ve MOTO-HUB GitHub\'dan indirilir. Uygulama bilgisi\'ni açın, sağ üstteki ⋮ simgesine dokunun, \"Kısıtlı ayarlara izin ver\" seçeneğini seçin, sonra geri dönüp anahtarı açın.</string>
+    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">MOTO-HUB\'un anahtarı soluk mu görünüyordu? Android bunu mağazadan kurulmamış uygulamalar için engeller ve MOTO-HUB GitHub\'dan indirilir. Uygulama bilgisi\'ni açın, sağ üstteki ⋮ simgesine dokunun, \"Kısıtlanmış ayarlara izin verme\" seçeneğini seçin, sonra geri dönüp anahtarı açın.</string>
     <string name="legacy_open_app_info_7c77c863">Uygulama bilgisini aç</string>
-    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">\"Kısıtlı ayarlara izin ver\" nerede</string>
+    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">\"Kısıtlanmış ayarlara izin verme\" nerede</string>
     <string name="legacy_avrcp_media_keys_f50e20c7">AVRCP (medya tuşları)</string>
     <string name="legacy_hid_d_pad_a247f04a">HID (yön tuşu)</string>
     <string name="legacy_default_the_dashboard_sends_bluetooth_media_key__ccbdfbf7">Varsayılan. Gösterge paneli çal/duraklat, parça ve ses düzeyi için Bluetooth medya tuşu komutları gönderir.</string>

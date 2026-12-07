@@ -1233,7 +1233,7 @@
     <!-- Source: localized UI literal / enum label -->
     <string name="legacy_sharing_cancelled_by_the_user_72c1171e">Sdílení bylo zrušeno uživatelem.</string>
     <!-- Source: localized UI literal / enum label -->
-    <string name="legacy_something_went_wrong_try_again_b634c6cc">Něco se nepokazilo. Zkuste to znovu.</string>
+    <string name="legacy_something_went_wrong_try_again_b634c6cc">Něco se pokazilo. Zkuste to znovu.</string>
     <!-- Source: localized UI literal / enum label -->
     <string name="legacy_starting_the_ride_dashboard_pipeline_f27c3ca7">Spouštění kanálu Ride Dashboardu.</string>
     <!-- Source: localized UI literal / enum label -->

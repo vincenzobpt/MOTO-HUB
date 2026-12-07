@@ -1595,9 +1595,9 @@
     <string name="legacy_hid_mode_also_needs_moto_hub_s_accessibility_ser_c0cdf4cc">โหมด HID ยังต้องเปิดบริการการเข้าถึงพิเศษ (Accessibility Service) ของ MOTO-HUB ด้วย ไม่เช่นนั้นการกดปุ่มจะไม่ถูกมองเห็น</string>
     <string name="legacy_open_accessibility_settings_a01c954b">เปิดการตั้งค่าการเข้าถึงพิเศษ (Accessibility)</string>
     <string name="legacy_turn_on_moto_hub_so_handlebar_presses_reach_the__b41c5310">เปิด MOTO-HUB เพื่อให้การกดปุ่มบังโคลนเข้าถึงแอปได้จากทุกหน้าจอ</string>
-    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">สวิตช์ของ MOTO-HUB กลายเป็นสีเทาหรือไม่ Android บล็อกไว้สำหรับแอปที่ไม่ได้ติดตั้งจากร้านแอป และ MOTO-HUB ดาวน์โหลดจาก GitHub เปิดข้อมูลแอป (App info) แตะ ⋮ ที่มุมขวาบน เลือก \"อนุญาตการตั้งค่าที่ถูกจำกัด\" แล้วกลับมาเปิดสวิตช์</string>
+    <string name="legacy_was_moto_hub_s_switch_greyed_out_android_blocks__b5233420">สวิตช์ของ MOTO-HUB กลายเป็นสีเทาหรือไม่ Android บล็อกไว้สำหรับแอปที่ไม่ได้ติดตั้งจากร้านแอป และ MOTO-HUB ดาวน์โหลดจาก GitHub เปิดข้อมูลแอป (App info) แตะ ⋮ ที่มุมขวาบน เลือก \"อนุญาตการตั้งค่าที่จำกัด\" แล้วกลับมาเปิดสวิตช์</string>
     <string name="legacy_open_app_info_7c77c863">เปิดข้อมูลแอป</string>
-    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">\"อนุญาตการตั้งค่าที่ถูกจำกัด\" อยู่ตรงไหน</string>
+    <string name="legacy_where_allow_restricted_settings_lives_8f29fea1">\"อนุญาตการตั้งค่าที่จำกัด\" อยู่ตรงไหน</string>
     <string name="legacy_avrcp_media_keys_f50e20c7">AVRCP (ปุ่มควบคุมสื่อ)</string>
     <string name="legacy_hid_d_pad_a247f04a">HID (D-pad)</string>
     <string name="legacy_default_the_dashboard_sends_bluetooth_media_key__ccbdfbf7">ค่าเริ่มต้น แดชบอร์ดส่งคำสั่งคีย์ควบคุมสื่อ Bluetooth สำหรับเล่น/หยุดชั่วคราว เปลี่ยนแทร็ก และระดับเสียง</string>
