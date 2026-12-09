@@ -365,7 +365,12 @@ class ProjectionSessionService : Service() {
             val activeEncoder = AvcEncoder(
                 profile = profile,
                 onAccessUnit = { accessUnit ->
-                    if (handle.transport.offerAccessUnit(accessUnit)) {
+                    if (recoveryRequested.get()) {
+                        // Recovery intentionally stops and restarts the transport; do not push
+                        // frames into a half-recovered session or let expected outage rejections
+                        // trip the backpressure guard while recovery is in flight.
+                        false
+                    } else if (handle.transport.offerAccessUnit(accessUnit)) {
                         backpressureGuard.onAccepted()
                         deliveryProbe.onAccepted()?.let { publishDeliveryVerdict(it, handle, modelProfile) }
                         val accepted = framesAccepted.incrementAndGet()
@@ -377,10 +382,6 @@ class ProjectionSessionService : Service() {
                                 )
                             }
                         true
-                    } else if (recoveryRequested.get()) {
-                        // Recovery intentionally stopped the transport; do not let expected
-                        // outage rejections trip the backpressure guard mid-recovery.
-                        false
                     } else {
                         // A single rejection is a pushFrame() overlap, not a dead link - only a
                         // sustained streak ends the session (see VideoBackpressureGuard).
@@ -518,6 +519,7 @@ class ProjectionSessionService : Service() {
                     backpressureGuard.resetStreak()
                     transportUnavailable.set(false)
                     recoveryRequested.set(false)
+                    encoder?.requestSyncFrame("mirroring T-Box stream recovered")
                     ProjectionEventLog.record("WATCHDOG", "Mirroring T-Box stream recovered on attempt $attempt.")
                     return@launch
                 } catch (cancelled: CancellationException) {
