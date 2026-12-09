@@ -135,4 +135,39 @@ class ProtocolBeatCollapserTest {
         assertEquals(7, rollups)
         assertNotNull(collapser.close(now = 2_000L * 240))
     }
+
+    @Test
+    fun `empty QUERY_GPS polls fold with keepalives while non-empty payloads stay visible`() {
+        val collapser = ProtocolBeatCollapser(rollupIntervalMillis = 60_000L)
+
+        // First occurrence of each command is written so the log proves the dash sends QUERY_GPS.
+        assertTrue(collapser.onEvent(PXC, "HEARTBEAT_ACK", payloadSize = 0, now = 0L) is BeatDecision.Write)
+        assertTrue(collapser.onEvent(PXC, "PERIODIC_NOTIFY", payloadSize = 0, now = 50L) is BeatDecision.Write)
+        assertTrue(collapser.onEvent(PXC, "QUERY_GPS", payloadSize = 0, now = 100L) is BeatDecision.Write)
+
+        // Subsequent empty QUERY_GPS polls fold into the same 1-minute run instead of breaking it
+        // every 2 seconds.
+        val beats = listOf("HEARTBEAT_ACK", "PERIODIC_NOTIFY", "QUERY_GPS")
+        var rollups = 0
+        var lastRollup: String? = null
+        for (tick in 1..61) {
+            val now = 2_000L * tick
+            beats.forEach { name ->
+                val decision = collapser.onEvent(PXC, name, payloadSize = 0, now = now)
+                assertTrue("Expected $name to fold at tick $tick", decision is BeatDecision.Fold)
+                if (decision.rollup != null) {
+                    rollups++
+                    lastRollup = decision.rollup
+                }
+            }
+        }
+        assertEquals(2, rollups)
+        assertNotNull(lastRollup)
+        assertTrue(lastRollup!!, lastRollup!!.contains("QUERY_GPS \u00D7"))
+
+        // A non-empty QUERY_GPS payload is never folded and closes the pending run.
+        val nonEmpty = collapser.onEvent(PXC, "QUERY_GPS", payloadSize = 18, now = 124_000L)
+        assertTrue(nonEmpty is BeatDecision.Write)
+        assertNotNull(nonEmpty.rollup)
+    }
 }
