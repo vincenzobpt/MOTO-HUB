@@ -314,4 +314,48 @@ class TBoxWifiDirectConnectorTest {
             TBoxWifiDirectConnector.sharesSubnet(ipv4("192.168.2.20"), 33, ipv4("192.168.2.1"))
         )
     }
+
+    @Test
+    fun `keeps discovery running on PIN joins or phones known to clear their peer list on stop`() {
+        assertTrue(
+            TBoxWifiDirectConnector.shouldStopDiscoveryBeforeConnect(
+                wpsPin = null,
+                knownPeerListClearedOnStop = false
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldStopDiscoveryBeforeConnect(
+                wpsPin = "12345678",
+                knownPeerListClearedOnStop = false
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldStopDiscoveryBeforeConnect(
+                wpsPin = null,
+                knownPeerListClearedOnStop = true
+            )
+        )
+    }
+
+    @Test
+    fun `skips the doomed first address attempt when stopPeerDiscovery evicted the peer`() {
+        assertTrue(
+            TBoxWifiDirectConnector.shouldSkipFirstAddressAttempt(
+                peerListClearedOnStop = true,
+                hasPeer = true
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldSkipFirstAddressAttempt(
+                peerListClearedOnStop = false,
+                hasPeer = true
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldSkipFirstAddressAttempt(
+                peerListClearedOnStop = true,
+                hasPeer = false
+            )
+        )
+    }
 }
