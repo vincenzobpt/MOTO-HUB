@@ -185,6 +185,49 @@ private fun MeteredDownloadDialog(
     )
 }
 
+/**
+ * Asks before a cut-off download carries on over a network the rider pays for.
+ *
+ * The update dialog asked about the network it saw at the tap; when that Wi-Fi dies mid-download
+ * the retry may only find mobile data, which nobody agreed to (GithubUpdateInstaller). Shown by
+ * MainActivity, not inside the update dialog, so the question still reaches the rider when that
+ * dialog was closed while the download ran.
+ */
+@Composable
+internal fun MeteredRetryDialog(
+    versionName: String,
+    network: DownloadNetwork,
+    onAnswer: (Boolean) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text(motoHubText("Continue over %1\$s?", motoHubText(network.description))) },
+        text = {
+            MotoHubDialogBody {
+                Text(
+                    motoHubText(
+                        "The Wi-Fi was lost while MOTO-HUB %1\$s was downloading. The only " +
+                            "connection that reaches the Internet now is %2\$s, which your " +
+                            "operator charges for.",
+                        versionName,
+                        motoHubText(network.description)
+                    )
+                )
+                Text(
+                    motoHubText("Waiting for Wi-Fi costs nothing: the update stays in this list."),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onAnswer(true) }) { Text(motoHubText("Continue")) }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = { onAnswer(false) }) { Text(motoHubText("Not now")) }
+        }
+    )
+}
+
 @Composable
 private fun ReleaseEntry(
     release: GithubRelease,
@@ -311,6 +354,13 @@ private fun DownloadProgressRow(progress: DownloadProgress?) {
 
 private fun downloadStatusText(progress: DownloadProgress?): String {
     if (progress == null) return "Starting download..."
+    if (progress.waitingForAttempt > 0) {
+        return motoHubText(
+            "Connection lost. Waiting for the Internet to try again (attempt %1\$d of %2\$d)...",
+            progress.waitingForAttempt,
+            progress.maxAttempts
+        )
+    }
     val downloadedMb = progress.bytesDownloaded / 1_000_000.0
     val totalMb = progress.totalBytes.takeIf { it > 0 }?.let { it / 1_000_000.0 }
     val percent = progress.fraction?.let { (it * 100).toInt() }

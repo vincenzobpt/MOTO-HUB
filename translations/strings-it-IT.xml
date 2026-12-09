@@ -1456,4 +1456,11 @@
     <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Un\'altra app su questo telefono occupa il gruppo Wi-Fi Direct \"%1$s\". Chiudi quell\'app, oppure spegni e riaccendi il Wi-Fi, poi connettiti di nuovo.</string>
     <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Riconnessione al Wi-Fi della moto</string>
     <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Riconnessione alla moto</string>
+    <string name="legacy_continue_over_1_s_8443f7d1">Continuare con %1$s?</string>
+    <string name="legacy_the_wi_fi_was_lost_while_moto_hub_1_s_was_downlo_827f4257">Il Wi-Fi si è perso mentre MOTO-HUB %1$s veniva scaricato. Ora l\'unica connessione che raggiunge Internet è %2$s, che il tuo operatore fa pagare.</string>
+    <string name="legacy_the_wi_fi_was_lost_during_the_download_the_updat_ef35e198">Il Wi-Fi si è perso durante il download. L\'aggiornamento resta nell\'elenco: riprova con il Wi-Fi.</string>
+    <string name="legacy_connection_lost_waiting_for_the_internet_to_try__1c8ea786">Connessione persa. In attesa di Internet per riprovare (tentativo %1$d di %2$d)...</string>
+    <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">È in corso il download di un aggiornamento. Collegati alla moto quando è finito.</string>
+    <string name="legacy_continue_e20b90c7">Prosegui</string>
+    <string name="legacy_mobile_data_ae326468">i dati mobili</string>
 </resources>

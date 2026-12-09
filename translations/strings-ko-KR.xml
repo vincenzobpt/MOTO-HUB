@@ -2027,4 +2027,11 @@
     <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">이 휴대폰의 다른 앱이 Wi-Fi Direct 그룹 \"%1$s\"을(를) 점유하고 있습니다. 그 앱을 닫거나 Wi-Fi를 껐다 켠 뒤 다시 연결하세요.</string>
     <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">모터사이클 Wi-Fi에 다시 연결하는 중</string>
     <string name="legacy_reconnecting_to_the_motorcycle_be74b150">오토바이에 다시 연결 중</string>
+    <string name="legacy_continue_over_1_s_8443f7d1">%1$s(으)로 계속할까요?</string>
+    <string name="legacy_the_wi_fi_was_lost_while_moto_hub_1_s_was_downlo_827f4257">MOTO-HUB %1$s 다운로드 중 Wi-Fi 연결이 끊겼습니다. 지금 인터넷에 연결되는 것은 %2$s뿐이며, 통신사 요금이 부과됩니다.</string>
+    <string name="legacy_the_wi_fi_was_lost_during_the_download_the_updat_ef35e198">다운로드 중 Wi-Fi 연결이 끊겼습니다. 업데이트는 목록에 남아 있습니다. Wi-Fi에서 다시 시도하세요.</string>
+    <string name="legacy_connection_lost_waiting_for_the_internet_to_try__1c8ea786">연결이 끊겼습니다. 다시 시도하기 위해 인터넷을 기다리는 중 (%2$d회 중 %1$d번째 시도)...</string>
+    <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">업데이트를 다운로드하는 중입니다. 완료되면 오토바이에 연결하세요.</string>
+    <string name="legacy_continue_e20b90c7">계속 직진</string>
+    <string name="legacy_mobile_data_ae326468">모바일 데이터</string>
 </resources>

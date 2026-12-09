@@ -2041,4 +2041,11 @@
     <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Другое приложение на этом телефоне удерживает группу Wi-Fi Direct «%1$s». Закройте это приложение или выключите и включите Wi-Fi, затем подключитесь снова.</string>
     <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Повторное подключение к Wi-Fi мотоцикла</string>
     <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Повторное подключение к мотоциклу</string>
+    <string name="legacy_continue_over_1_s_8443f7d1">Продолжить через %1$s?</string>
+    <string name="legacy_the_wi_fi_was_lost_while_moto_hub_1_s_was_downlo_827f4257">Wi-Fi пропал во время загрузки MOTO-HUB %1$s. Сейчас в интернет можно выйти только через %2$s, а это платно у вашего оператора.</string>
+    <string name="legacy_the_wi_fi_was_lost_during_the_download_the_updat_ef35e198">Wi-Fi пропал во время загрузки. Обновление остаётся в списке: попробуйте снова через Wi-Fi.</string>
+    <string name="legacy_connection_lost_waiting_for_the_internet_to_try__1c8ea786">Соединение потеряно. Ожидание интернета для новой попытки (попытка %1$d из %2$d)...</string>
+    <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">Загружается обновление. Подключитесь к мотоциклу, когда оно завершится.</string>
+    <string name="legacy_continue_e20b90c7">Продолжить</string>
+    <string name="legacy_mobile_data_ae326468">мобильный интернет</string>
 </resources>

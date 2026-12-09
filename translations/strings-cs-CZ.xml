@@ -2041,4 +2041,11 @@
     <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Skupinu Wi-Fi Direct „%1$s“ drží jiná aplikace v tomto telefonu. Zavřete tuto aplikaci, nebo vypněte a zapněte Wi-Fi, a pak se připojte znovu.</string>
     <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Opětovné připojení k Wi-Fi motorky</string>
     <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Opětovné připojení k motocyklu</string>
+    <string name="legacy_continue_over_1_s_8443f7d1">Pokračovat přes %1$s?</string>
+    <string name="legacy_the_wi_fi_was_lost_while_moto_hub_1_s_was_downlo_827f4257">Wi-Fi se ztratila během stahování MOTO-HUB %1$s. Jediné připojení k internetu je teď %2$s, které operátor účtuje.</string>
+    <string name="legacy_the_wi_fi_was_lost_during_the_download_the_updat_ef35e198">Wi-Fi se během stahování ztratila. Aktualizace zůstává v seznamu: zkuste to znovu přes Wi-Fi.</string>
+    <string name="legacy_connection_lost_waiting_for_the_internet_to_try__1c8ea786">Připojení ztraceno. Čekám na internet pro další pokus (pokus %1$d z %2$d)...</string>
+    <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">Stahuje se aktualizace. Připojte se k motocyklu, až bude hotová.</string>
+    <string name="legacy_continue_e20b90c7">Pokračujte</string>
+    <string name="legacy_mobile_data_ae326468">mobilní data</string>
 </resources>

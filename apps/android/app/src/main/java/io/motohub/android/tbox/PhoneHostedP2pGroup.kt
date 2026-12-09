@@ -46,6 +46,11 @@ internal class PhoneHostedP2pGroup(
 
     override suspend fun start(timeoutMillis: Long, frequencyMhz: Int): Result<PhoneHostedNetwork.Credentials> {
         val p2p = manager ?: return failure("This phone exposes no Wi-Fi Direct service.")
+        // Forming a group can take the phone off its Wi-Fi too (WifiJoinHold).
+        if (io.motohub.android.net.WifiJoinHold.isHeld) {
+            io.motohub.android.net.WifiJoinHold.noteDeferredJoin()
+            return failure(MotoHubStrings.get(io.motohub.android.net.WifiJoinHold.JOIN_REFUSED_MESSAGE))
+        }
         if (closed.get()) return failure("The Wi-Fi Direct group was already released.")
         val opened = runCatching { p2p.initialize(appContext, Looper.getMainLooper(), null) }.getOrNull()
             ?: return failure("Android would not open a Wi-Fi Direct channel.")

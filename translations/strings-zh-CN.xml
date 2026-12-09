@@ -2042,4 +2042,11 @@
     <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">这部手机上的另一个应用占用了 Wi-Fi Direct 群组“%1$s”。请关闭那个应用，或关闭再打开 Wi-Fi，然后重新连接。</string>
     <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">正在重新连接摩托车的 Wi-Fi</string>
     <string name="legacy_reconnecting_to_the_motorcycle_be74b150">正在重新连接摩托车</string>
+    <string name="legacy_continue_over_1_s_8443f7d1">继续使用%1$s？</string>
+    <string name="legacy_the_wi_fi_was_lost_while_moto_hub_1_s_was_downlo_827f4257">下载 MOTO-HUB %1$s 时 Wi-Fi 断开了。现在唯一能连上互联网的是%2$s，运营商会收费。</string>
+    <string name="legacy_the_wi_fi_was_lost_during_the_download_the_updat_ef35e198">下载过程中 Wi-Fi 断开了。更新仍在列表中：请连上 Wi-Fi 后重试。</string>
+    <string name="legacy_connection_lost_waiting_for_the_internet_to_try__1c8ea786">连接已断开。正在等待网络以重试（第 %1$d 次，共 %2$d 次）...</string>
+    <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">正在下载更新。下载完成后再连接摩托车。</string>
+    <string name="legacy_continue_e20b90c7">继续</string>
+    <string name="legacy_mobile_data_ae326468">移动数据</string>
 </resources>

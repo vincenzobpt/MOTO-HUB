@@ -109,11 +109,14 @@ import io.motohub.android.feature.safety.SafetyDisclaimerDialog
 import io.motohub.android.feature.settings.AutostartService
 import io.motohub.android.feature.settings.MotoHubSettings
 import io.motohub.android.feature.settings.SettingsTabContent
+import io.motohub.android.feature.update.DownloadNetwork
 import io.motohub.android.feature.update.DownloadProgress
 import io.motohub.android.feature.update.GithubRelease
 import io.motohub.android.feature.update.GithubUpdateDialog
 import io.motohub.android.feature.update.GithubUpdateInstaller
 import io.motohub.android.feature.update.GithubUpdateRepository
+import io.motohub.android.feature.update.MeteredRetryDeclined
+import io.motohub.android.feature.update.MeteredRetryDialog
 import io.motohub.android.feature.update.latestNewerApkRelease
 import io.motohub.android.session.ProjectionSessionService
 import io.motohub.android.session.ResumeRetryingStart
@@ -149,6 +152,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -341,6 +345,7 @@ class MainActivity : ComponentActivity() {
                 var updateReleases by remember { mutableStateOf<List<GithubRelease>>(emptyList()) }
                 var installingUpdateTag by remember { mutableStateOf<String?>(null) }
                 var installingUpdateProgress by remember { mutableStateOf<DownloadProgress?>(null) }
+                var meteredRetry by remember { mutableStateOf<MeteredRetryQuestion?>(null) }
                 var showQrImageSource by remember { mutableStateOf(false) }
                 var qrPhotoProcessing by remember { mutableStateOf(false) }
                 var qrPhotoProgress by remember { mutableStateOf(0 to 0) }
@@ -1854,8 +1859,22 @@ class MainActivity : ComponentActivity() {
                                 GithubUpdateInstaller.downloadAndInstall(
                                     context,
                                     release,
-                                    onProgress = { progress -> installingUpdateProgress = progress }
+                                    onProgress = { progress -> installingUpdateProgress = progress },
+                                    confirmMeteredRetry = { network ->
+                                        val answer = CompletableDeferred<Boolean>()
+                                        meteredRetry = MeteredRetryQuestion(release.versionName, network, answer)
+                                        try {
+                                            answer.await()
+                                        } finally {
+                                            meteredRetry = null
+                                        }
+                                    }
                                 ).onFailure { failure ->
+                                    if (failure is MeteredRetryDeclined) {
+                                        updateError = failure.message
+                                        ProjectionEventLog.record("UPDATES", "Rider kept ${release.versionName} for Wi-Fi after the download was cut off.")
+                                        return@onFailure
+                                    }
                                     updateError = "Unable to install ${release.versionName}: " +
                                         (failure.message ?: "unknown error")
                                     ProjectionEventLog.error("UPDATES", updateError.orEmpty(), failure)
@@ -1865,6 +1884,12 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     )
+                }
+                // Outside the update dialog: the download may outlive it, and the question with it.
+                meteredRetry?.let { question ->
+                    MeteredRetryDialog(question.versionName, question.network) { agreed ->
+                        question.answer.complete(agreed)
+                    }
                 }
                 if (showQrImageSource) {
                     QrImageSourceDialog(
@@ -2231,3 +2256,10 @@ private fun tboxConnectPermissions(
     }
     return permissions.toTypedArray()
 }
+
+/** A cut-off update download waiting for the rider's word before it moves onto mobile data. */
+private class MeteredRetryQuestion(
+    val versionName: String,
+    val network: DownloadNetwork,
+    val answer: CompletableDeferred<Boolean>
+)

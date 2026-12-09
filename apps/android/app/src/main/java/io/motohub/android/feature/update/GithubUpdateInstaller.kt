@@ -13,20 +13,30 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import io.motohub.android.i18n.MotoHubStrings
+import io.motohub.android.net.WifiJoinHold
 import io.motohub.android.net.validatedInternetNetwork
 import io.motohub.android.net.withCellularNetwork
 import io.motohub.android.session.ProjectionEventLog
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
  * [totalBytes] is -1 when the size is unknown (e.g. the HTTP response omitted
  * Content-Length); callers should fall back to an indeterminate indicator in that case.
  */
-data class DownloadProgress(val bytesDownloaded: Long, val totalBytes: Long) {
+data class DownloadProgress(
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    /** Non-zero while a cut-off download waits for the Internet before this attempt. */
+    val waitingForAttempt: Int = 0,
+    val maxAttempts: Int = 0
+) {
     val fraction: Float?
         get() = if (totalBytes > 0) (bytesDownloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else null
 }
@@ -64,11 +74,20 @@ object GithubUpdateInstaller {
      * now uses. The transport and whether it is metered are logged so the choice is visible in
      * the next report, and a confirmation before a metered download would be a product decision
      * on top of this, not a correction to it.
+     *
+     * A CUT-OFF DOWNLOAD IS TRIED AGAIN, with MOTO-HUB's own motorcycle Wi-Fi joins held off for
+     * the download ([WifiJoinHold]), and a join already waiting for Android dropped. Inferred,
+     * not proven: 29 failed downloads on 25 phones in about five days of Sentry data, most cut
+     * off mid-file, and on one phone (CC60) the abort landed in the same second as a T-Box Wi-Fi
+     * request. A retry waits for a network that reaches the Internet again and asks
+     * [confirmMeteredRetry] before moving onto one the rider pays for and was not warned about
+     * (2026-12-09): the update dialog only asked about the network it saw first.
      */
     suspend fun downloadAndInstall(
         context: Context,
         release: GithubRelease,
-        onProgress: (DownloadProgress) -> Unit = {}
+        onProgress: (DownloadProgress) -> Unit = {},
+        confirmMeteredRetry: suspend (DownloadNetwork) -> Boolean = { false }
     ): Result<Unit> = runCatching {
         // runCatching OUTSIDE the helper, not inside: withCellularNetwork retries the whole block
         // on another network when a VPN in lockdown mode refuses the bind, and it can only see a
@@ -81,19 +100,99 @@ object GithubUpdateInstaller {
         // Choosing it walks ConnectivityManager.allNetworks and reads capabilities for each -
         // binder calls, on the thread drawing the dialog.
         withContext(Dispatchers.IO) {
-            withCellularNetwork(context, cellularOnly = false) { network ->
-                noteDownloadNetwork(context, network, release)
-                downloadAndInstallOn(context, network, release, onProgress)
+            val apkFile = WifiJoinHold.hold { downloadWithRetries(context, release, onProgress, confirmMeteredRetry) }
+            // Outside the hold: Android's install prompt can wait on the rider for as long as they
+            // like, and the motorcycle must not stay out of reach meanwhile.
+            installApk(context, apkFile)
+        }
+    }
+
+    private suspend fun downloadWithRetries(
+        context: Context,
+        release: GithubRelease,
+        onProgress: (DownloadProgress) -> Unit,
+        confirmMeteredRetry: suspend (DownloadNetwork) -> Boolean
+    ): File {
+        // A join submitted before the tap (auto-connect at launch) is the one most likely to cut
+        // the download, and refusing new joins does not reach it.
+        val droppedPendingJoin = io.motohub.android.tbox.TBoxNetworkConnectors.releasePendingJoin()
+        // What the dialog judged before the tap: a metered network there was already agreed to.
+        val firstNetwork = validatedInternetNetwork(context)
+        var meteredAgreed = downloadNetwork(context, firstNetwork).metered
+        var lastNetwork = "none"
+        var attempt = 1
+        while (true) {
+            try {
+                return withCellularNetwork(context, cellularOnly = false) { network ->
+                    val verdict = downloadNetwork(context, network)
+                    lastNetwork = verdict.description
+                    if (verdict.metered && !meteredAgreed) {
+                        if (!withContext(Dispatchers.Main) { confirmMeteredRetry(verdict) }) {
+                            throw MeteredRetryDeclined(
+                                MotoHubStrings.get(
+                                    "The Wi-Fi was lost during the download. The update stays " +
+                                        "in the list: try again on Wi-Fi."
+                                )
+                            )
+                        }
+                        meteredAgreed = true
+                    }
+                    noteDownloadNetwork(context, network, release)
+                    downloadApk(context, network, release, onProgress)
+                }
+            } catch (lost: IOException) {
+                // No Internet at the tap is the world, not a cut-off: fail as before, no retry.
+                if (attempt == 1 && firstNetwork == null) throw lost
+                val more = attempt < MAX_DOWNLOAD_ATTEMPTS
+                if (more) {
+                    ProjectionEventLog.warning(
+                        "UPDATES",
+                        "Download of ${release.versionName} cut off (${lost.message}); waiting for " +
+                            "the Internet to try again (attempt ${attempt + 1} of $MAX_DOWNLOAD_ATTEMPTS)."
+                    )
+                    withContext(Dispatchers.Main) {
+                        onProgress(DownloadProgress(0L, 0L, attempt + 1, MAX_DOWNLOAD_ATTEMPTS))
+                    }
+                }
+                if (!more || awaitInternetNetwork(context) == null) {
+                    // Sentry hears of it only when the retries ran: one cut-off is not a verdict.
+                    if (attempt > 1) {
+                        ProjectionEventLog.error(
+                            "UPDATES",
+                            "$UPDATE_DOWNLOAD_FAILED $attempt attempt(s): ${lost.message}; last " +
+                                "network: $lastNetwork; pending motorcycle Wi-Fi request dropped at " +
+                                "start: ${if (droppedPendingJoin) "yes" else "no"}; motorcycle Wi-Fi " +
+                                "joins held off: ${WifiJoinHold.deferredJoins()}."
+                        )
+                    }
+                    throw lost
+                }
+                attempt++
             }
         }
     }
 
-    private suspend fun downloadAndInstallOn(
+    /**
+     * Waits for a network that reaches the Internet after a cut-off, or null when none comes back.
+     * Waits a moment first: the network that just died can still be listed as validated.
+     */
+    private suspend fun awaitInternetNetwork(context: Context): Network? {
+        delay(RETRY_SETTLE_MILLIS)
+        val deadline = SystemClock.elapsedRealtime() + RETRY_NETWORK_WAIT_MILLIS
+        while (true) {
+            validatedInternetNetwork(context)?.let { return it }
+            if (SystemClock.elapsedRealtime() >= deadline) return null
+            delay(RETRY_POLL_MILLIS)
+        }
+    }
+
+    /** Downloads the release's APK on [network] and returns the finished file. */
+    private suspend fun downloadApk(
         context: Context,
         network: Network?,
         release: GithubRelease,
         onProgress: (DownloadProgress) -> Unit
-    ) {
+    ): File =
         withContext(Dispatchers.IO) {
             val asset = requireNotNull(release.apkAsset) { "This release has no APK asset." }
             val updatesDirectory = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -145,21 +244,24 @@ object GithubUpdateInstaller {
                 connection.disconnect()
             }
             check(temporaryFile.renameTo(apkFile)) { "Unable to finalize the downloaded APK." }
+            apkFile
+        }
 
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
+    /** Hands the downloaded APK to Android's package installer. */
+    private suspend fun installApk(context: Context, apkFile: File) {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        withContext(Dispatchers.Main) {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, APK_MIME_TYPE)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             )
-            withContext(Dispatchers.Main) {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, APK_MIME_TYPE)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
         }
     }
 
@@ -240,6 +342,16 @@ object GithubUpdateInstaller {
 
     private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
     private const val DOWNLOAD_TIMEOUT_MILLIS = 60_000
+    private const val MAX_DOWNLOAD_ATTEMPTS = 3
+    private const val RETRY_SETTLE_MILLIS = 3_000L
+    private const val RETRY_NETWORK_WAIT_MILLIS = 60_000L
+    private const val RETRY_POLL_MILLIS = 2_000L
+
+    /** Start of the one update failure Sentry still gets (SentryIntegration.isUnexpectedDiagnostic). */
+    const val UPDATE_DOWNLOAD_FAILED = "Update download failed after"
     private const val DOWNLOAD_BUFFER_SIZE_BYTES = 64 * 1024
     private const val PROGRESS_REPORT_INTERVAL_MILLIS = 150L
 }
+
+/** The rider chose not to continue a cut-off download over mobile data: an answer, not a fault. */
+class MeteredRetryDeclined(message: String) : IllegalStateException(message)

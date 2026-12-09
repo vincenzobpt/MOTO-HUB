@@ -88,6 +88,12 @@ object TBoxNetworkConnectors {
     }
 
     /**
+     * Drops a T-Box Wi-Fi request still waiting for Android, if the process has one. For a
+     * download about to start (WifiJoinHold): never creates a connector to do it.
+     */
+    fun releasePendingJoin(): Boolean = synchronized(lock) { connector }?.releasePendingJoin() ?: false
+
+    /**
      * Registers [owner]'s interest in the network request and returns the shared connector.
      * Idempotent per owner, so a caller that acquires on every attempt (auto-connect fires on
      * every resume) holds one interest, not a growing pile.

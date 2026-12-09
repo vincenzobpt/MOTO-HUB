@@ -2041,4 +2041,11 @@
     <string name="legacy_another_app_on_this_phone_holds_the_wi_fi_direct_8da7182b">Bu telefondaki başka bir uygulama \"%1$s\" Wi-Fi Direct grubunu tutuyor. O uygulamayı kapatın ya da Wi-Fi\'ı kapatıp açın, sonra yeniden bağlanın.</string>
     <string name="legacy_reconnecting_to_the_motorcycle_s_wi_fi_82e652fa">Motosikletin Wi-Fi ağına yeniden bağlanılıyor</string>
     <string name="legacy_reconnecting_to_the_motorcycle_be74b150">Motosiklete yeniden bağlanılıyor</string>
+    <string name="legacy_continue_over_1_s_8443f7d1">%1$s ile devam edilsin mi?</string>
+    <string name="legacy_the_wi_fi_was_lost_while_moto_hub_1_s_was_downlo_827f4257">MOTO-HUB %1$s indirilirken Wi-Fi bağlantısı kesildi. Şu anda internete ulaşan tek bağlantı %2$s ve operatörünüz bunu ücretlendiriyor.</string>
+    <string name="legacy_the_wi_fi_was_lost_during_the_download_the_updat_ef35e198">İndirme sırasında Wi-Fi bağlantısı kesildi. Güncelleme listede kalır: Wi-Fi ile tekrar deneyin.</string>
+    <string name="legacy_connection_lost_waiting_for_the_internet_to_try__1c8ea786">Bağlantı kesildi. Tekrar denemek için internet bekleniyor (deneme %1$d / %2$d)...</string>
+    <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">Bir güncelleme indiriliyor. Bittiğinde motosiklete bağlanın.</string>
+    <string name="legacy_continue_e20b90c7">Devam edin</string>
+    <string name="legacy_mobile_data_ae326468">mobil veri</string>
 </resources>

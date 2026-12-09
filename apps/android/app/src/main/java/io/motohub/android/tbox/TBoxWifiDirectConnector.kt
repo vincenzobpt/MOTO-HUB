@@ -21,6 +21,8 @@ import android.os.Looper
 import android.os.Process
 import io.motohub.android.feature.settings.MotoHubSettings
 import io.motohub.android.session.MotorcycleProfile
+import io.motohub.android.i18n.MotoHubStrings
+import io.motohub.android.net.WifiJoinHold
 import io.motohub.android.session.ProjectionEventLog
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -71,6 +73,14 @@ class TBoxWifiDirectConnector(
 
     suspend fun connect(profile: MotorcycleProfile): Result<TBoxLink.WifiDirect> =
         withContext(Dispatchers.IO) {
+            // A Wi-Fi Direct join can take the phone off its Wi-Fi too (WifiJoinHold).
+            if (WifiJoinHold.isHeld) {
+                WifiJoinHold.noteDeferredJoin()
+                log("Wi-Fi Direct join to ${profile.ssid} not started: an app update is downloading.")
+                return@withContext Result.failure(
+                    IllegalStateException(MotoHubStrings.get(WifiJoinHold.JOIN_REFUSED_MESSAGE))
+                )
+            }
             // Before the framework, not after: a process without NEARBY_WIFI_DEVICES gets the same
             // bare "internal error" from discoverPeers() and connect() that a wedged P2P stack
             // gives, and no amount of retrying or state-clearing can tell the two apart or fix

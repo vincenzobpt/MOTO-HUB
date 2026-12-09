@@ -20,6 +20,8 @@ import android.util.Log
 import io.motohub.android.feature.settings.MotoHubSettings
 import io.motohub.android.session.LogLevel
 import io.motohub.android.session.MotorcycleProfile
+import io.motohub.android.i18n.MotoHubStrings
+import io.motohub.android.net.WifiJoinHold
 import io.motohub.android.session.ProjectionEventLog
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -392,6 +394,19 @@ class TBoxNetworkConnector(context: Context) {
             }
         }
 
+        // Asking for the dash's Wi-Fi takes the phone off its own, and a download in flight dies
+        // with it - see WifiJoinHold. Refused before disconnect(), so nothing live is torn down.
+        if (WifiJoinHold.isHeld) {
+            WifiJoinHold.noteDeferredJoin()
+            ProjectionEventLog.record(
+                "NETWORK",
+                "Not joining ${profile.ssid}: an app update is downloading over the phone's own " +
+                    "connection, and the motorcycle's Wi-Fi would cut it off."
+            )
+            return Result.failure(
+                IllegalStateException(MotoHubStrings.get(WifiJoinHold.JOIN_REFUSED_MESSAGE))
+            )
+        }
         disconnect()
         activeProfile = profile
         connectedOnce = false
@@ -424,6 +439,23 @@ class TBoxNetworkConnector(context: Context) {
 
     private fun clearCurrentNetworkRequest() {
         synchronized(requestLock) { clearCurrentNetworkRequestLocked() }
+    }
+
+    /**
+     * Drops the T-Box Wi-Fi request while it still waits for Android, so a download that needs the
+     * phone's own Wi-Fi can start (WifiJoinHold). A granted network is left alone: the phone is
+     * already on the dash and the download goes out on mobile data. True when one was dropped.
+     */
+    fun releasePendingJoin(): Boolean = synchronized(requestLock) {
+        val ssid = pendingRequestSsid
+        if (ssid == null || activeNetwork != null) return@synchronized false
+        clearCurrentNetworkRequestLocked()
+        ProjectionEventLog.record(
+            "NETWORK",
+            "Dropped the pending Wi-Fi request for $ssid: an app update is downloading over the " +
+                "phone's own connection."
+        )
+        true
     }
 
     /** Releases the process binding and *every* registered callback. Call under [requestLock]. */
@@ -1466,6 +1498,9 @@ class TBoxNetworkConnector(context: Context) {
             // This attempt's backoff has been served. Survives a foreground wait on purpose - see
             // nextTBoxRejoinStep - and is cleared once the attempt it belongs to has been spent.
             var backoffElapsed = false
+            // Set when a download held the rejoins off (WifiJoinHold), so a give-up with no
+            // attempt made does not blame the background.
+            var heldByDownload = false
             val startedAt = SystemClock.elapsedRealtime()
             try {
                 ladder@ while (activeProfile != null && connectedOnce && activeNetwork == null) {
@@ -1505,7 +1540,12 @@ class TBoxNetworkConnector(context: Context) {
                         // reconnecting by hand.
                         ProjectionEventLog.warning(
                             "NETWORK",
-                            if (attempt == 0) {
+                            if (attempt == 0 && heldByDownload) {
+                                "Giving up on the T-Box Wi-Fi after " +
+                                    "${REJOIN_GIVE_UP_MS / 1_000L}s without asking: an app update " +
+                                    "was downloading. Releasing the network request; tap " +
+                                    "Connect when it is done."
+                            } else if (attempt == 0) {
                                 "Giving up on the T-Box Wi-Fi after " +
                                     "${REJOIN_GIVE_UP_MS / 1_000L}s without ever being able to " +
                                     "ask: MOTO-HUB stayed in the background the whole time, " +
@@ -1539,6 +1579,20 @@ class TBoxNetworkConnector(context: Context) {
                             "NETWORK",
                             "MOTO-HUB is back in the foreground; resuming the T-Box Wi-Fi rejoin."
                         )
+                    }
+                    // A download holds the joins off (WifiJoinHold): wait it out without
+                    // submitting; the loop's own deadline still applies.
+                    if (WifiJoinHold.isHeld) {
+                        heldByDownload = true
+                        if (WifiJoinHold.noteDeferredJoin()) {
+                            ProjectionEventLog.record(
+                                "NETWORK",
+                                "T-Box Wi-Fi rejoin waits: an app update is downloading over the " +
+                                    "phone's own connection."
+                            )
+                        }
+                        delay(JOIN_HOLD_POLL_MS)
+                        continue@ladder
                     }
                     attempt++
                     backoffElapsed = false
@@ -1793,6 +1847,7 @@ class TBoxNetworkConnector(context: Context) {
         const val REJOIN_FIRST_DELAY_MS = 300L
         const val REJOIN_BASE_DELAY_MS = 2_500L
         const val REJOIN_MAX_DELAY_MS = 15_000L
+        private const val JOIN_HOLD_POLL_MS = 2_000L
 
         /**
          * How long the ladder keeps chasing a vanished T-Box AP. Deliberately longer than every
