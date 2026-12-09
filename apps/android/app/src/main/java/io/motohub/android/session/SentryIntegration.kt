@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import io.motohub.android.BuildConfig
+import io.motohub.android.feature.update.GithubUpdateInstaller
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import io.sentry.android.core.SentryAndroid
@@ -89,10 +90,10 @@ object SentryIntegration {
      * and they emptied the monthly quota in four days. The diagnostics collector already gets
      * those with the whole log; Sentry keeps the reports that point at a bug.
      */
-    fun captureDiagnosticError(source: String, message: String, hasThrowable: Boolean) {
+    fun captureDiagnosticError(source: String, message: String, failure: Throwable?) {
         if (!enabled) return
-        if (!isUnexpectedDiagnostic(source, message, hasThrowable)) return
-        val fingerprint = fingerprintOf(source, message)
+        if (!isUnexpectedDiagnostic(source, message, failure)) return
+        val fingerprint = diagnosticFingerprint(source, message)
         if (!admits(fingerprint)) return
 
         runCatching {
@@ -169,34 +170,54 @@ object SentryIntegration {
             }
         }
     }
-
-    /**
-     * Groups a report by what it SAYS rather than by the numbers and the frame names in it.
-     *
-     * Two things were splitting one report into dozens of issues. Elapsed times land in the
-     * message - one rider's "unavailable 727144ms" and another's "48772ms" are the same event -
-     * and the appended stack trace is obfuscated per build, so `zZ.c` and `qZ.c` are the same
-     * frame from two releases. Split that way neither the user counts nor [setDiagnosticTags]
-     * mean anything. Only the first two lines are kept: the message the call site chose, and the
-     * exception line under it. The SSID in that second line still separates one bike from
-     * another, which is deliberate - it is the difference between one dash that is off and a
-     * model that cannot be joined.
-     */
-    private fun fingerprintOf(source: String, message: String): List<String> = listOf(
-        source,
-        message.lineSequence().take(2).joinToString("\n").replace(NUMBERS, "#")
-    )
-
-    private val NUMBERS = Regex("\\d+")
 }
 
 /**
- * Whether a logged ERROR points at a bug rather than at the world: an exception was attached, the
- * previous process died ([CrashRecovery]), or the streaming library gave up from inside. Connection
- * failures without an exception (dash off, hotspot down, Wi-Fi refused) are expected states.
+ * Whether a logged ERROR points at a bug rather than at the world: the previous process died
+ * ([CrashRecovery]), the streaming library gave up from inside, an app update could not come
+ * down even after its retries, or a programming error surfaced anywhere.
+ *
+ * An attached exception alone is not enough. The connection code throws IllegalStateException to
+ * carry the rider's message ("Bluetooth is off", "The phone never joined ..."), so on 2026-12-09
+ * that rule still let through ~95% of a day's events: dash off or out of reach, OBD adapters
+ * gone, update downloads cut off.
  */
-internal fun isUnexpectedDiagnostic(source: String, message: String, hasThrowable: Boolean): Boolean =
-    hasThrowable || source == "CRASH" || message.startsWith("RideDaemon fatal callback")
+internal fun isUnexpectedDiagnostic(source: String, message: String, failure: Throwable?): Boolean =
+    source == "CRASH" ||
+        message.startsWith("RideDaemon fatal callback") ||
+        message.startsWith(GithubUpdateInstaller.UPDATE_DOWNLOAD_FAILED) ||
+        isProgrammingError(failure)
+
+/** Exception types no motorcycle, radio or network can cause: only a bug in our code throws them. */
+private fun isProgrammingError(failure: Throwable?): Boolean =
+    generateSequence(failure) { it.cause }.take(16).any {
+        it is NullPointerException || it is IllegalArgumentException || it is ClassCastException ||
+            it is IndexOutOfBoundsException || it is ConcurrentModificationException ||
+            it is UnsupportedOperationException
+    }
+
+/**
+ * Groups a report by what it SAYS rather than by the numbers, names and frames in it.
+ *
+ * Elapsed times, ports, SSIDs and Bluetooth names land in the text ("never joined CFMOTO-de8322
+ * within 30000ms"), and the exception class in the second line is obfuscated per build (`XH:`).
+ * Kept apart, one failure became one issue per motorcycle: 57 "T-Box AP connection failed."
+ * events fell into 41 issues on 2026-12-09, and every new issue is an alert. So: the message the
+ * call site chose and the exception's text under it, with any quoted name and any token holding
+ * a digit masked, and the class name dropped.
+ */
+internal fun diagnosticFingerprint(source: String, message: String): List<String> {
+    val lines = message.lineSequence().take(2).toList()
+    return listOf(source) + lines.mapIndexed { index, line ->
+        (if (index == 1) line.replace(EXCEPTION_CLASS, "") else line)
+            .replace(QUOTED, "'#'")
+            .replace(HAS_DIGIT, "#")
+    }
+}
+
+private val EXCEPTION_CLASS = Regex("^[\\w.$]+: ")
+private val QUOTED = Regex("'.*'")
+private val HAS_DIGIT = Regex("\\S*\\d\\S*")
 
 /** One report per [key] per day, and no more than [cap] reports a day in all. */
 internal fun admitsToday(key: String, seenToday: Set<String>, sentToday: Int, cap: Int): Boolean =
