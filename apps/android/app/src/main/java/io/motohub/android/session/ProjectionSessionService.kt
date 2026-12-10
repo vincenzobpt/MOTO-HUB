@@ -365,11 +365,12 @@ class ProjectionSessionService : Service() {
             val activeEncoder = AvcEncoder(
                 profile = profile,
                 onAccessUnit = { accessUnit ->
-                    if (recoveryRequested.get()) {
-                        // Recovery intentionally stops and restarts the transport; do not push
-                        // frames into a half-recovered session or let expected outage rejections
-                        // trip the backpressure guard while recovery is in flight.
-                        false
+                    if (stopping || recoveryRequested.get()) {
+                        // Recovery intentionally stops and restarts the transport (and shutdown
+                        // tears it down); drop frames quietly here without pushing into a
+                        // half-recovered session or letting AvcEncoder treat expected outage
+                        // gating as transport rejections or sync-frame spam.
+                        true
                     } else if (handle.transport.offerAccessUnit(accessUnit)) {
                         backpressureGuard.onAccepted()
                         deliveryProbe.onAccepted()?.let { publishDeliveryVerdict(it, handle, modelProfile) }
