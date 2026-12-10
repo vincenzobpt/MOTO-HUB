@@ -1,19 +1,27 @@
 # Generated dependency record. Update this file whenever hudlib.aar is rebuilt.
 
-# Rebuilt 2026-11-10 from the committed source: MobileConfig gains PhoneUUID, PhoneBrand,
+# Rebuilt 2026-12-10 from the committed source. Two changes, both in the net package only:
+# - the clock-reset dashboards (flavor 51, channel 37504, 37524, 37516 or 37512) get three
+#   unsolicited 0x10451 right behind the CLIENT_INFO reply, and no single late push (cc00b89);
+# - the media version request and the dash's touch are answered as the CFMOTO app does (9145bed).
+# No new API. Same build shape: -androidapi 31, 4 ABIs. javap -p of classes.jar: identical to
+# the previous build; hudlib-sources.jar byte-identical.
+source_repository=https://github.com/vincenzobpt/ridedaemon-lib
+source_commit=cc00b89fa4f0a8ecf89b4f2904dd96a03461131c
+source_dirty=false
+source_checkout=ridedaemon-lib-motohub
+gomobile_android_api=31
+artifact=apps/android/app/libs/hudlib.aar
+sha256=b618b2a827aeb1a10a92b93a3a91efdefebb0636a7d3db762f38ccb7570ae1a8
+license=GPL-3.0-only
+
+# Previous build 2026-11-10 (19bfbf2, sha 528aadbb...):
+# MobileConfig gains PhoneUUID, PhoneBrand,
 # PhoneModel, PhoneOsVersion and PhoneBluetoothName. The CLIENT_INFO reply describes the real
 # phone and CFMOTO RIDE 2.2.13 (versionCode 145) only to the dash whose package_name is
 # com.cfmoto.cfdashmotoplay (1000 MT-X, ticket 9EE8-EAFB); every other dash keeps the placeholder.
 # Same build shape: -androidapi 31, 4 ABIs. javap: purely additive, exactly the five get/set
 # pairs on api.MobileConfig; api.MobileSession and api.Api unchanged.
-source_repository=https://github.com/vincenzobpt/ridedaemon-lib
-source_commit=19bfbf29a69f12628c64945b85803b3773636ebf
-source_dirty=false
-source_checkout=ridedaemon-lib-motohub
-gomobile_android_api=31
-artifact=apps/android/app/libs/hudlib.aar
-sha256=528aadbba92c78ab20063871a646c71348a62a72fab6bf6f3ea0aa0f68fa4e8d
-license=GPL-3.0-only
 
 # Previous build 2026-11-07 (2e84855, sha b4138918...):
 # Rebuilt 2026-11-07 from the committed source: the 1000 MT-X gets
