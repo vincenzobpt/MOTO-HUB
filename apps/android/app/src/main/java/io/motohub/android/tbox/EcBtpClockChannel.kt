@@ -37,11 +37,36 @@ internal object EcBtpClockChannel {
     /** The dash's Wi-Fi name from the session's motorcycle profile; its Bluetooth names derive from it. */
     private var dashSsid: String? = null
 
-    /** Called by the transport when a session starts, to say whether this dash qualifies. */
-    fun onSessionStarted(context: Context, family: TBoxTransportFamily, ssid: String? = null) {
+    /** See [wifiClockOnly], for the dash of the session that is running. */
+    private var dashWifiClockOnly = false
+
+    /**
+     * True for the dashboards whose clock is set over Wi-Fi alone: flavor 51 on channel 37504,
+     * 37524, 37516 or 37512. They put the hours of their clock to 00 when a projection starts,
+     * and one kept them only with the time sent over Wi-Fi and this link shut (confirmed on a
+     * Benelli TRK 902 on 2026-12-10). So the link stays shut there, whatever the setting says.
+     */
+    fun wifiClockOnly(flavor: String?, channel: String?): Boolean =
+        flavor == "51" && channel in WIFI_CLOCK_ONLY_CHANNELS
+
+    private val WIFI_CLOCK_ONLY_CHANNELS = setOf("37504", "37524", "37516", "37512")
+
+    /**
+     * Called by the transport when a session starts, to say whether this dash qualifies.
+     *
+     * [capabilities] are the ones the motorcycle's last session saved, this session's CLIENT_INFO
+     * not having arrived yet: a motorcycle's very first session is not covered by [wifiClockOnly].
+     */
+    fun onSessionStarted(
+        context: Context,
+        family: TBoxTransportFamily,
+        ssid: String? = null,
+        capabilities: TBoxCapabilities? = null
+    ) {
         synchronized(lock) {
             eligible = family == TBoxTransportFamily.EASYCONN
             dashSsid = ssid
+            dashWifiClockOnly = wifiClockOnly(capabilities?.flavor, capabilities?.channel)
             if (!eligible) {
                 closeLocked()
                 return
@@ -57,8 +82,16 @@ internal object EcBtpClockChannel {
      * the companion re-pushing its settings at every session start does not churn the connection.
      */
     fun refresh(context: Context) {
-        val wanted = MotoHubSettings.bluetoothClockSync(context)
+        val setting = MotoHubSettings.bluetoothClockSync(context)
         synchronized(lock) {
+            if (eligible && setting && dashWifiClockOnly) {
+                ProjectionEventLog.record(
+                    "TBOX",
+                    "EC-BTP: this dashboard gets the time over Wi-Fi only; " +
+                        "\"Set the dash clock over Bluetooth\" is ignored."
+                )
+            }
+            val wanted = setting && !dashWifiClockOnly
             if (!eligible || !wanted) {
                 if (link != null) {
                     ProjectionEventLog.record(
