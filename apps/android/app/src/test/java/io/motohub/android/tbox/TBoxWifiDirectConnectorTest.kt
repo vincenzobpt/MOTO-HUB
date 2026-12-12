@@ -314,4 +314,126 @@ class TBoxWifiDirectConnectorTest {
             TBoxWifiDirectConnector.sharesSubnet(ipv4("192.168.2.20"), 33, ipv4("192.168.2.1"))
         )
     }
+
+    @Test
+    fun `keeps discovery running on PIN joins or phones known to clear their peer list on stop`() {
+        assertTrue(
+            TBoxWifiDirectConnector.shouldStopDiscoveryBeforeConnect(
+                wpsPin = null,
+                knownPeerListClearedOnStop = false
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldStopDiscoveryBeforeConnect(
+                wpsPin = "12345678",
+                knownPeerListClearedOnStop = false
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldStopDiscoveryBeforeConnect(
+                wpsPin = null,
+                knownPeerListClearedOnStop = true
+            )
+        )
+    }
+
+    @Test
+    fun `wasPeerClearedOnStop ignores requestPeers timeouts or failures and detects confirmed eviction`() {
+        assertFalse(
+            TBoxWifiDirectConnector.wasPeerClearedOnStop(
+                peerAddress = "aa:bb:cc:dd:ee:ff",
+                peersAfterStop = null
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.wasPeerClearedOnStop(
+                peerAddress = "aa:bb:cc:dd:ee:ff",
+                peersAfterStop = listOf("AA:BB:CC:DD:EE:FF")
+            )
+        )
+        assertTrue(
+            TBoxWifiDirectConnector.wasPeerClearedOnStop(
+                peerAddress = "aa:bb:cc:dd:ee:ff",
+                peersAfterStop = emptyList()
+            )
+        )
+        assertTrue(
+            TBoxWifiDirectConnector.wasPeerClearedOnStop(
+                peerAddress = "aa:bb:cc:dd:ee:ff",
+                peersAfterStop = listOf("11:22:33:44:55:66")
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.wasPeerClearedOnStop(
+                peerAddress = null,
+                peersAfterStop = emptyList()
+            )
+        )
+    }
+
+    @Test
+    fun `skips the doomed first address attempt only in the round where stopPeerDiscovery evicted the peer`() {
+        assertTrue(
+            TBoxWifiDirectConnector.shouldSkipFirstAddressAttempt(
+                peerClearedThisRound = true,
+                hasPeer = true
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldSkipFirstAddressAttempt(
+                peerClearedThisRound = false,
+                hasPeer = true
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldSkipFirstAddressAttempt(
+                peerClearedThisRound = true,
+                hasPeer = false
+            )
+        )
+    }
+
+    @Test
+    fun `forgets peer-list quirk on rejected or BUSY kept-discovery address connect, never when peer is null`() {
+        assertTrue(
+            TBoxWifiDirectConnector.shouldForgetPeerListClearedOnStopOnConnect(
+                keptDiscoveryForQuirk = true,
+                attempt = 0,
+                hasAddressPeer = true,
+                connectReason = android.net.wifi.p2p.WifiP2pManager.ERROR
+            )
+        )
+        assertTrue(
+            TBoxWifiDirectConnector.shouldForgetPeerListClearedOnStopOnConnect(
+                keptDiscoveryForQuirk = true,
+                attempt = 0,
+                hasAddressPeer = true,
+                connectReason = android.net.wifi.p2p.WifiP2pManager.BUSY
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldForgetPeerListClearedOnStopOnConnect(
+                keptDiscoveryForQuirk = true,
+                attempt = 0,
+                hasAddressPeer = true,
+                connectReason = null
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldForgetPeerListClearedOnStopOnConnect(
+                keptDiscoveryForQuirk = true,
+                attempt = 0,
+                hasAddressPeer = false,
+                connectReason = android.net.wifi.p2p.WifiP2pManager.ERROR
+            )
+        )
+        assertFalse(
+            TBoxWifiDirectConnector.shouldForgetPeerListClearedOnStopOnConnect(
+                keptDiscoveryForQuirk = false,
+                attempt = 0,
+                hasAddressPeer = true,
+                connectReason = android.net.wifi.p2p.WifiP2pManager.ERROR
+            )
+        )
+    }
 }
