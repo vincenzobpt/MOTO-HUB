@@ -62,4 +62,35 @@ class DashPullRateTrackerTest {
         tracker.reset()
         assertNull(tracker.currentRate(4_000L))
     }
+
+    @Test
+    fun `zero-delta samples after the window do not keep a stale rate fresh`() {
+        val tracker = DashPullRateTracker(minWindowMillis = 1_000L, staleAfterMillis = 10_000L)
+
+        tracker.recordSample(totalPulls = 1L, nowMs = 0L)
+        tracker.recordSample(totalPulls = 101L, nowMs = 5_000L)
+        assertEquals(20.0f, requireNotNull(tracker.currentRate(5_000L)), 0.05f)
+
+        tracker.recordSample(totalPulls = 101L, nowMs = 10_000L)
+        assertEquals(20.0f, requireNotNull(tracker.currentRate(10_000L)), 0.05f)
+        tracker.recordSample(totalPulls = 101L, nowMs = 15_001L)
+        assertNull(tracker.currentRate(15_001L))
+    }
+
+    @Test
+    fun `tracks realistic 5-second daemon progress intervals accurately`() {
+        val tracker = DashPullRateTracker(minWindowMillis = 1_000L, staleAfterMillis = 10_000L)
+
+        tracker.recordSample(totalPulls = 1L, nowMs = 0L)
+        assertNull(tracker.currentRate(0L))
+
+        tracker.recordSample(totalPulls = 97L, nowMs = 5_000L)
+        assertEquals(19.2f, requireNotNull(tracker.currentRate(5_000L)), 0.05f)
+
+        tracker.recordSample(totalPulls = 193L, nowMs = 10_000L)
+        assertEquals(19.2f, requireNotNull(tracker.currentRate(10_000L)), 0.05f)
+
+        assertEquals(19.2f, requireNotNull(tracker.currentRate(15_000L)), 0.05f)
+        assertNull(tracker.currentRate(20_001L))
+    }
 }

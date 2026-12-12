@@ -50,10 +50,10 @@ internal class DashPullRateTracker(
         if (elapsedMs >= minWindowMillis) {
             if (deltaPulls > 0L) {
                 latestRate = deltaPulls * 1_000f / elapsedMs.toFloat()
+                lastSampleAtMs = nowMs
             }
             baselinePulls = totalPulls
             baselineAtMs = nowMs
-            lastSampleAtMs = nowMs
         } else if (deltaPulls > 0L) {
             lastSampleAtMs = nowMs
         }
