@@ -14,6 +14,86 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 
+internal enum class DimAttachStart {
+    PROCEED,
+    ALREADY_ATTACHED,
+    REJECTED
+}
+
+internal enum class DimAttachCompletion {
+    ATTACHED,
+    REMOVE_IMMEDIATELY
+}
+
+/**
+ * Pure concurrency coordinator for [PhoneDisplayDimmer].
+ *
+ * Synchronizes overlay visibility, in-flight attachment, and terminal teardown without holding
+ * the lock across `WindowManager` IPC. If `stopSession()` calls [close] from an IO thread while
+ * the main thread is mid-`addView()`, [completeAttach] instructs the main thread to detach the
+ * just-added overlay immediately rather than leaving it stuck on screen.
+ */
+internal class DisplayDimmerState<T : Any> {
+    private val lock = Any()
+    private var activeOverlay: T? = null
+    private var attaching = false
+    private var cancelAttach = false
+    private var closed = false
+
+    val isDimmed: Boolean
+        get() = synchronized(lock) { !closed && activeOverlay != null }
+
+    fun beginAttach(): DimAttachStart = synchronized(lock) {
+        when {
+            closed -> DimAttachStart.REJECTED
+            activeOverlay != null -> DimAttachStart.ALREADY_ATTACHED
+            attaching -> DimAttachStart.REJECTED
+            else -> {
+                attaching = true
+                cancelAttach = false
+                DimAttachStart.PROCEED
+            }
+        }
+    }
+
+    fun completeAttach(overlay: T): DimAttachCompletion = synchronized(lock) {
+        attaching = false
+        if (closed || cancelAttach) {
+            cancelAttach = false
+            DimAttachCompletion.REMOVE_IMMEDIATELY
+        } else {
+            activeOverlay = overlay
+            DimAttachCompletion.ATTACHED
+        }
+    }
+
+    fun failAttach() {
+        synchronized(lock) {
+            attaching = false
+            cancelAttach = false
+        }
+    }
+
+    fun restore(): T? = synchronized(lock) {
+        if (attaching) {
+            cancelAttach = true
+        }
+        val existing = activeOverlay
+        activeOverlay = null
+        existing
+    }
+
+    fun close(): T? = synchronized(lock) {
+        closed = true
+        if (attaching) {
+            cancelAttach = true
+        }
+        val existing = activeOverlay
+        activeOverlay = null
+        existing
+    }
+}
+
 /**
  * Keeps the physical panel at a usable minimum brightness without changing captured pixels.
  * The overlay never receives touch events, so the notification shade and the app remain usable.
@@ -22,14 +102,22 @@ class PhoneDisplayDimmer(context: Context) {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var overlay: View? = null
+    private val state = DisplayDimmerState<View>()
 
     val isDimmed: Boolean
-        get() = overlay != null
+        get() = state.isDimmed
 
     fun dim(): Boolean {
-        if (overlay != null) return true
-        if (!canDim(appContext)) return false
+        if (Looper.myLooper() != Looper.getMainLooper()) return false
+        when (state.beginAttach()) {
+            DimAttachStart.ALREADY_ATTACHED -> return true
+            DimAttachStart.REJECTED -> return false
+            DimAttachStart.PROCEED -> Unit
+        }
+        if (!canDim(appContext)) {
+            state.failAttach()
+            return false
+        }
 
         val view = View(appContext).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -51,16 +139,40 @@ class PhoneDisplayDimmer(context: Context) {
             title = motoHubText("MOTO-HUB display dimmer")
         }
 
-        return runCatching {
+        val added = runCatching {
             windowManager.addView(view, params)
-            overlay = view
             true
         }.getOrDefault(false)
+
+        if (!added) {
+            state.failAttach()
+            return false
+        }
+
+        return when (state.completeAttach(view)) {
+            DimAttachCompletion.ATTACHED -> true
+            DimAttachCompletion.REMOVE_IMMEDIATELY -> {
+                removeOverlay(view)
+                false
+            }
+        }
     }
 
     fun restore() {
-        val view = overlay ?: return
-        overlay = null
+        val view = state.restore() ?: return
+        detachOnMainThread(view)
+    }
+
+    /**
+     * Permanently disables this dimmer and detaches any active or in-flight overlay.
+     * Safe to invoke from any thread (including `ProjectionSessionService.stopSession()` on IO).
+     */
+    fun close() {
+        val view = state.close() ?: return
+        detachOnMainThread(view)
+    }
+
+    private fun detachOnMainThread(view: View) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             removeOverlay(view)
         } else {
