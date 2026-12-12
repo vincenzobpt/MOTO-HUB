@@ -14,7 +14,6 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Surface
 import androidx.core.app.NotificationCompat
@@ -93,7 +92,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
     @Volatile private var recoveryKeptLink = false
     private var androidAutoReattachJob: Job? = null
     private var networkLossJob: Job? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     private val streamingLocks = TBoxStreamingLocks(this, "Android Auto")
     private var mediaButtonBridge: MediaButtonBridge? = null
     private var simulatorHandlebarBridge: SimulatorHandlebarBridge? = null
@@ -205,6 +203,11 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (stopping) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (mediaButtonBridge == null) {
             mediaButtonBridge = MediaButtonBridge(
                 context = applicationContext,
@@ -212,7 +215,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
                 targetName = MediaButtonBridge.TARGET_ANDROID_AUTO
             ).also { it.start() }
         }
-        acquireWakeLock()
         streamingLocks.acquire()
         AndroidAutoRuntime.publish(AndroidAutoRuntimeState.Preparing)
         ProjectionRuntime.publish(ProjectionRuntimeState.Starting)
@@ -1161,6 +1163,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         watchdogJob = serviceScope.launch {
             while (!stopping) {
                 delay(WATCHDOG_TICK_MS)
+                streamingLocks.renewWakeLockIfNeeded()
                 adaptiveVideoController.onTick(
                     encoder = encoder,
                     linkDown = transportUnavailable.get() || recoveryRequested.get(),
@@ -1503,7 +1506,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         adaptiveVideoController.reset()
         videoStreamStartRequested.set(false)
         tBoxTouchTransform = null
-        releaseWakeLock()
         streamingLocks.release()
 
         // Only ever release the handle this session actually owns. The old
@@ -1557,15 +1559,8 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         // Whoever asked for this stop left its reason behind; only a destroy nobody in the app
         // asked for still reads as Android's doing.
         stopSession(AndroidAutoStopReason.take() ?: AndroidAutoStopReason.STOPPED_BY_ANDROID)
+        streamingLocks.release()
         super.onDestroy()
-    }
-
-    private fun acquireWakeLock() {
-        val manager = getSystemService(PowerManager::class.java)
-        wakeLock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:AndroidAuto").apply {
-            setReferenceCounted(false)
-            acquire(WAKE_LOCK_TIMEOUT_MS)
-        }
     }
 
     private fun startSimulatorHandlebarBridgeIfNeeded(handle: TBoxSessionHandle) {
@@ -1574,11 +1569,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
             targetName = MediaButtonBridge.TARGET_ANDROID_AUTO,
             logTag = "ANDROID AUTO"
         ).also { it.start() }
-    }
-
-    private fun releaseWakeLock() {
-        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
-        wakeLock = null
     }
 
     /**
@@ -1731,7 +1721,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
          */
         private const val AA_REATTACH_GIVE_UP_MILLIS = 90_000L
         private const val AA_REATTACH_POLL_MILLIS = 1_000L
-        private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
 
         /**
          * How long the dash may take no still at all before the session is treated as lost.
