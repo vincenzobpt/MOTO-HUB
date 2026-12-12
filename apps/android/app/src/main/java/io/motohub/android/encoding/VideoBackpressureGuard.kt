@@ -35,18 +35,6 @@ class VideoBackpressureGuard(
         }
     }
 
-    /**
-     * Clears any in-flight rejection streak without erasing [totalRejections].
-     * Used when a transport recovery finishes so rejections accumulated around the outage
-     * cannot immediately trip the guard on the newly recovered link.
-     */
-    fun resetStreak() {
-        synchronized(lock) {
-            consecutiveRejections = 0
-            streakStartedAt = 0L
-        }
-    }
-
     /** Records a rejected access unit and returns true when the session must be torn down. */
     fun onRejected(): Boolean {
         synchronized(lock) {

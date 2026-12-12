@@ -103,7 +103,11 @@ class ProjectionSessionService : Service() {
         profileKey = profile.key
     )
 
+    @Volatile
     private var backpressureGuard = VideoBackpressureGuard()
+    private val recoveryLoopGuard = RecoveryLoopGuard()
+    @Volatile
+    private var hasReachedStreaming = false
     /** Whether this dash is taking the stream at all, as opposed to whether the link is alive. */
     private var deliveryProbe = VideoDeliveryProbe()
     private val videoStreamStartRequested = AtomicBoolean(false)
@@ -190,6 +194,8 @@ class ProjectionSessionService : Service() {
 
     private suspend fun startCapture(resultCode: Int, resultData: Intent) {
         if (stopping || !capturing.compareAndSet(false, true)) return
+        hasReachedStreaming = false
+        recoveryLoopGuard.reset()
         ProjectionRuntime.publish(ProjectionRuntimeState.Starting)
         // Deliberately not named after a family: this runs before the session handle is in hand,
         // so the only honest word here is the neutral one. "EasyConn" was wrong on every KOVE.
@@ -373,6 +379,7 @@ class ProjectionSessionService : Service() {
                         true
                     } else if (handle.transport.offerAccessUnit(accessUnit)) {
                         backpressureGuard.onAccepted()
+                        recoveryLoopGuard.onFrameAccepted()
                         deliveryProbe.onAccepted()?.let { publishDeliveryVerdict(it, handle, modelProfile) }
                         val accepted = framesAccepted.incrementAndGet()
                         frameLogThrottle.rateSuffixIfDue(accepted, SystemClock.elapsedRealtime())
@@ -439,6 +446,7 @@ class ProjectionSessionService : Service() {
                 null,
                 null
             ) ?: error("Virtual display was not created")
+            hasReachedStreaming = true
             ProjectionRuntime.publish(ProjectionRuntimeState.Streaming)
             ProjectionEventLog.record("SERVICE", "Android capture and streaming are active.")
             adaptiveJob?.cancel()
@@ -494,7 +502,7 @@ class ProjectionSessionService : Service() {
 
     private fun handleRecoverableFailure(message: String) {
         if (stopping) return
-        if (!MotoHubSettings.autoRecovery(this)) {
+        if (!hasReachedStreaming || !MotoHubSettings.autoRecovery(this)) {
             fail(message)
             return
         }
@@ -504,6 +512,14 @@ class ProjectionSessionService : Service() {
     private fun requestTBoxRecovery(reason: String) {
         if (!recoveryRequested.compareAndSet(false, true)) {
             ProjectionEventLog.debug("WATCHDOG", "Recovery already active; ignored: $reason")
+            return
+        }
+        if (!recoveryLoopGuard.tryBeginRecovery()) {
+            recoveryRequested.set(false)
+            fail(
+                "$reason Stopping after ${recoveryLoopGuard.maxConsecutiveRecoveries} " +
+                    "consecutive recoveries without video delivery."
+            )
             return
         }
         ProjectionEventLog.warning("WATCHDOG", "Mirroring recovery requested: $reason")
@@ -517,7 +533,7 @@ class ProjectionSessionService : Service() {
                     // Absorb frames dropped while the transport was down before opening the
                     // adaptive gate back up; a fast (<5s) recovery completes between two ticks.
                     adaptiveVideoController.onLinkRecovered(encoder)
-                    backpressureGuard.resetStreak()
+                    backpressureGuard.onAccepted()
                     transportUnavailable.set(false)
                     recoveryRequested.set(false)
                     encoder?.requestSyncFrame("mirroring T-Box stream recovered")
@@ -558,7 +574,7 @@ class ProjectionSessionService : Service() {
         p2pGroupWatcher = null
         previousHandle.transport.stop()
         videoStreamStartRequested.set(false)
-        backpressureGuard.resetStreak()
+        backpressureGuard.onAccepted()
         // Kept, not dropped: the recovery below reuses this very link, and on Wi-Fi Direct
         // releasing the group here is what made the rejoin impossible (see the retained-link
         // note on TBoxSessionRegistry).
@@ -623,7 +639,7 @@ class ProjectionSessionService : Service() {
         networkEventsJob = serviceScope.launch {
             handle.networkConnector.events.collect { event ->
                 if (event is TBoxNetworkEvent.Lost && !stopping) {
-                    handleRecoverableFailure("T-Box Wi-Fi connection lost.")
+                    onTBoxFailureEvent("T-Box Wi-Fi connection lost.")
                 }
             }
         }
@@ -634,7 +650,7 @@ class ProjectionSessionService : Service() {
         p2pGroupWatcher = (handle.link as? io.motohub.android.tbox.TBoxLink.WifiDirect)?.watchGroupLost {
             if (!stopping) {
                 serviceScope.launch {
-                    handleRecoverableFailure("The Wi-Fi Direct group with the dash was lost.")
+                    onTBoxFailureEvent("The Wi-Fi Direct group with the dash was lost.")
                 }
             }
         }
@@ -659,7 +675,9 @@ class ProjectionSessionService : Service() {
         recoveryJob?.cancel()
         recoveryJob = null
         recoveryRequested.set(false)
+        hasReachedStreaming = false
         videoStreamStartRequested.set(false)
+        recoveryLoopGuard.reset()
         mainHandler.removeCallbacks(autoDimRunnable)
         if (::displayDimmer.isInitialized) {
             displayDimmer.close()
@@ -888,6 +906,7 @@ class ProjectionSessionService : Service() {
                 val accepted = (transport as? SelectingTBoxTransport)
                     ?.offerJpegFrame(jpeg, frameId) ?: false
                 if (accepted) {
+                    recoveryLoopGuard.onFrameAccepted()
                     val sent = framesAccepted.incrementAndGet()
                     frameLogThrottle.rateSuffixIfDue(sent, SystemClock.elapsedRealtime())
                         ?.let { rate ->
@@ -917,6 +936,7 @@ class ProjectionSessionService : Service() {
             null,
             null
         ) ?: error("Virtual display was not created")
+        hasReachedStreaming = true
         ProjectionRuntime.publish(ProjectionRuntimeState.Streaming)
         ProjectionEventLog.record(
             "SERVICE",
