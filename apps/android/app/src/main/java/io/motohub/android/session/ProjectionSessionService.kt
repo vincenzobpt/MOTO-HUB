@@ -441,6 +441,7 @@ class ProjectionSessionService : Service() {
                     delay(ADAPTIVE_TICK_MS)
                     adaptiveVideoController.onTick(
                         encoder = encoder,
+                        dashPullRate = tBoxHandle?.transport?.dashVideoPullRate(),
                         linkDown = transportUnavailable.get() || recoveryRequested.get(),
                         awaitingStreamStart = !videoStreamStartRequested.get()
                     )
