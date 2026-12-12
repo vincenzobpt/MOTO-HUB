@@ -2739,6 +2739,11 @@ internal val PROTOCOL_BEAT_COMMAND_NAMES = setOf(
     "CLOCK_KEEPALIVE_ACK",
     "PERIODIC_NOTIFY",
     "PERIODIC_NOTIFY_ALT",
+    // 0x10430 was formerly named PERIODIC_NOTIFY_ALT; easyride/QJ/Voge dashes poll it with an
+    // empty body every ~2s. Folding empty repeats (after logging the first occurrence) restores
+    // 1-minute keepalive rollups instead of breaking the run every 2 seconds, while any non-empty
+    // QUERY_GPS payload is still logged verbatim.
+    "QUERY_GPS",
     "PING"
 )
 
