@@ -159,6 +159,11 @@ class ProjectionSessionService : Service() {
 
         ProjectionEventLog.record("SERVICE", "Projection request received.")
         startForeground(NOTIFICATION_ID, createNotification())
+        if (stopping) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         streamingLocks.acquire()
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -178,6 +183,7 @@ class ProjectionSessionService : Service() {
     override fun onDestroy() {
         ProjectionEventLog.record("SERVICE", "Projection foreground service onDestroy called.")
         stopSession(stopProjection = true, reason = "Projection service stopped by Android.")
+        streamingLocks.release()
         // Cancel only after any T-Box teardown stopSession() just launched has finished -
         // cancelling serviceScope immediately would abort transport.stop()/disconnect() mid-flight.
         val pendingCleanup = handleCleanupJob

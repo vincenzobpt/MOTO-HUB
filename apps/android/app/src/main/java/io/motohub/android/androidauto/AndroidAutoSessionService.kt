@@ -203,6 +203,11 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (stopping) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (mediaButtonBridge == null) {
             mediaButtonBridge = MediaButtonBridge(
                 context = applicationContext,
@@ -1554,6 +1559,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         // Whoever asked for this stop left its reason behind; only a destroy nobody in the app
         // asked for still reads as Android's doing.
         stopSession(AndroidAutoStopReason.take() ?: AndroidAutoStopReason.STOPPED_BY_ANDROID)
+        streamingLocks.release()
         super.onDestroy()
     }
 
