@@ -266,6 +266,7 @@ object MotoHubSettings {
     private const val PREFERENCES = "moto_hub_settings"
     private const val KEY_VIDEO_QUALITY = "video_quality"
     private const val KEY_VIDEO_POWER_MODE = "video_power_mode"
+    private const val KEY_MIRRORING_FRAME_PACER = "mirroring_frame_pacer"
     private const val KEY_DISABLE_TOUCHSCREEN = "disable_touchscreen"
     private const val KEY_SEAMLESS_RESUME = "seamless_resume"
     private const val KEY_ANDROID_AUTO_RESOLUTION = "android_auto_resolution"
@@ -350,6 +351,19 @@ object MotoHubSettings {
 
     fun setVideoPowerMode(context: Context, mode: VideoPowerMode) {
         preferences(context).edit().putString(KEY_VIDEO_POWER_MODE, mode.name).apply()
+    }
+
+    /**
+     * Pace screen-mirroring frames through a GLES [io.motohub.android.encoding.SurfaceFramePacer]
+     * before [io.motohub.android.encoding.AvcEncoder], so live frame-rate caps (Power mode, thermal
+     * throttling, link backoff) apply to GOP mirroring streams too. Off by default until validated
+     * across more phone GPUs and drivers.
+     */
+    fun mirroringFramePacer(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_MIRRORING_FRAME_PACER, false)
+
+    fun setMirroringFramePacer(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(KEY_MIRRORING_FRAME_PACER, enabled).apply()
     }
 
     /** Force Android Auto to use focus/handlebar controls instead of advertising touch input. */
