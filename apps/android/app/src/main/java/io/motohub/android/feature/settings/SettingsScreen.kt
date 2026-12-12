@@ -258,6 +258,7 @@ private fun VideoQualityDetail(onBack: () -> Unit) {
     val context = LocalContext.current
     var quality by remember { mutableStateOf(MotoHubSettings.videoQuality(context)) }
     var powerMode by remember { mutableStateOf(MotoHubSettings.videoPowerMode(context)) }
+    var mirroringFramePacer by remember { mutableStateOf(MotoHubSettings.mirroringFramePacer(context)) }
     var disableTouchscreen by remember { mutableStateOf(MotoHubSettings.disableTouchscreen(context)) }
     MotoHubDetailScreen(title = motoHubText("Video quality"), backLabel = motoHubText("‹ Settings"), onBack = onBack) {
         Text(
@@ -292,6 +293,16 @@ private fun VideoQualityDetail(onBack: () -> Unit) {
             )
         }
         HorizontalDivider()
+        ToggleRow(
+            title = motoHubText("Mirroring frame pacer (experimental)"),
+            description = motoHubText("Pace mirroring frames through GLES before encoding so Power mode, thermal, and link caps apply to GOP streams"),
+            checked = mirroringFramePacer,
+            onCheckedChange = {
+                mirroringFramePacer = it
+                MotoHubSettings.setMirroringFramePacer(context, it)
+                ProjectionEventLog.record("SETTINGS", "Mirroring frame pacer changed to enabled=$it.")
+            }
+        )
         ToggleRow(
             title = motoHubText("Disable touchscreen"),
             description = motoHubText("Use focus and handlebar controls even when the T-Box reports a touch display"),
