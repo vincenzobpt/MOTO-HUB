@@ -47,3 +47,16 @@ internal fun isAndroidAutoWatchdogStalled(
     lastProgressElapsed: Long,
     thresholdMillis: Long
 ): Boolean = lastProgressElapsed > 0L && nowElapsed - lastProgressElapsed >= thresholdMillis
+
+/**
+ * Whether a failed first `negotiateVideoConfiguration` attempt warrants immediately re-discovering
+ * and running a second negotiation round.
+ *
+ * A torn-down session fails fast; a dash that sat through the entire [timeoutMillis] was reachable
+ * and simply did not answer, so running a second round only doubles the wait (and cuts the
+ * recovery retry budget in half).
+ */
+internal fun shouldRediscoverAfterHandshakeFailure(
+    elapsedMillis: Long,
+    timeoutMillis: Long
+): Boolean = elapsedMillis < timeoutMillis
