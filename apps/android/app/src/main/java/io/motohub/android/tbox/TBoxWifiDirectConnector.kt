@@ -115,8 +115,21 @@ class TBoxWifiDirectConnector(
                     outcome.await()
                 }.getOrThrow()
                 handedOff = true
+                if (footprint.discoveryLeftRunning) {
+                    withContext(NonCancellable) {
+                        awaitAction { listener -> manager.stopPeerDiscovery(channel, listener) }
+                    }
+                    footprint.discoveryLeftRunning = false
+                }
                 Result.success(link)
             } catch (timeout: TimeoutCancellationException) {
+                if (footprint.keptDiscoveryForQuirk) {
+                    forgetPeerListClearedOnStop()
+                    log(
+                        "Wi-Fi Direct join timed out while keeping discovery running; " +
+                            "forgetting the peer-list quirk so the next join uses the standard path."
+                    )
+                }
                 Result.failure(
                     IllegalStateException(
                         "No Wi-Fi Direct group formed within ${CONNECT_TIMEOUT_MS / 1000}s for ${profile.ssid}. " +
@@ -497,9 +510,12 @@ class TBoxWifiDirectConnector(
         // over the PIN.
         val knownClearedOnStop = isPeerListClearedOnStopRemembered()
         val stopDiscovery = shouldStopDiscoveryBeforeConnect(wpsPin, knownClearedOnStop)
+        val keptDiscoveryForQuirk = !stopDiscovery && wpsPin == null && peer != null
         if (stopDiscovery) {
             awaitAction { listener -> manager.stopPeerDiscovery(channel, listener) }
-        } else if (wpsPin == null && peer != null) {
+            footprint.discoveryLeftRunning = false
+        } else if (keptDiscoveryForQuirk) {
+            footprint.keptDiscoveryForQuirk = true
             log(
                 "Keeping Wi-Fi Direct discovery running while joining ${profile.ssid} " +
                     "(this phone clears its peer list when discovery stops)."
@@ -511,12 +527,18 @@ class TBoxWifiDirectConnector(
         // address just discovered into an address the framework no longer knows - and the only
         // answer it has for that is a bare ERROR in single-digit milliseconds. The post-mortem
         // snapshot could never say whether the peer went before the call or because of it; this
-        // one can. Logged only when it happened: a line on every join is noise.
-        if (peer != null && stopDiscovery &&
-            requestPeers(manager, channel).none { candidate ->
-                candidate.deviceAddress.equals(peer.deviceAddress, ignoreCase = true)
-            }
-        ) {
+        // one can. Logged only when the framework actually answered (null means timeout/error)
+        // and confirmed the peer disappeared.
+        val peersAfterStop = if (peer != null && stopDiscovery) {
+            requestPeersOrNull(manager, channel)
+        } else {
+            null
+        }
+        val peerClearedThisRound = wasPeerClearedOnStop(
+            peerAddress = peer?.deviceAddress,
+            peersAfterStop = peersAfterStop?.map { it.deviceAddress }
+        )
+        if (peerClearedThisRound) {
             footprint.peerListClearedOnStop = true
             rememberPeerListClearedOnStop()
             log(
@@ -546,7 +568,8 @@ class TBoxWifiDirectConnector(
             peer,
             outcome,
             footprint,
-            keptDiscoveryRunning = !stopDiscovery && wpsPin == null
+            peerClearedThisRound = peerClearedThisRound,
+            keptDiscoveryForQuirk = keptDiscoveryForQuirk
         )
     }
 
@@ -577,6 +600,7 @@ class TBoxWifiDirectConnector(
             return null
         }
         footprint.discoveryStarted = true
+        footprint.discoveryLeftRunning = true
         val deadline = System.nanoTime() + PEER_DISCOVERY_TIMEOUT_MS * 1_000_000
         while (System.nanoTime() < deadline && !outcome.isCompleted) {
             val match = requestPeers(manager, channel).firstOrNull { peer ->
@@ -617,10 +641,11 @@ class TBoxWifiDirectConnector(
         peer: WifiP2pDevice?,
         outcome: CompletableDeferred<Result<TBoxLink.WifiDirect>>,
         footprint: P2pJoinFootprint,
-        keptDiscoveryRunning: Boolean = false
+        peerClearedThisRound: Boolean = false,
+        keptDiscoveryForQuirk: Boolean = false
     ): Int? {
         var lastReason: Int? = null
-        val startAttempt = if (shouldSkipFirstAddressAttempt(footprint.peerListClearedOnStop, peer != null)) 1 else 0
+        val startAttempt = if (shouldSkipFirstAddressAttempt(peerClearedThisRound, peer != null)) 1 else 0
         for (attempt in startAttempt until CONNECT_ATTEMPTS) {
             if (outcome.isCompleted) return null
             val joinPeer = peer?.takeIf { attempt == 0 }
@@ -694,13 +719,28 @@ class TBoxWifiDirectConnector(
                     return null
                 }
                 WifiP2pManager.BUSY -> {
+                    if (shouldForgetPeerListClearedOnStopOnConnect(
+                            keptDiscoveryForQuirk = keptDiscoveryForQuirk,
+                            attempt = attempt,
+                            hasAddressPeer = joinPeer != null,
+                            connectReason = reason
+                        )
+                    ) {
+                        forgetPeerListClearedOnStop()
+                    }
                     // A stale group is being torn down; the connection-changed broadcast still fires.
                     log("Wi-Fi Direct connect() busy; waiting for the pending group.")
                     return null
                 }
                 else -> {
                     lastReason = reason
-                    if (attempt == 0 && keptDiscoveryRunning) {
+                    if (shouldForgetPeerListClearedOnStopOnConnect(
+                            keptDiscoveryForQuirk = keptDiscoveryForQuirk,
+                            attempt = attempt,
+                            hasAddressPeer = joinPeer != null,
+                            connectReason = reason
+                        )
+                    ) {
                         // Keeping discovery running did not get connect() accepted on this device;
                         // drop the remembered quirk so the next round tries the standard path.
                         forgetPeerListClearedOnStop()
@@ -856,18 +896,24 @@ class TBoxWifiDirectConnector(
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun requestPeers(
+    private suspend fun requestPeersOrNull(
         manager: WifiP2pManager,
         channel: WifiP2pManager.Channel
-    ): Collection<WifiP2pDevice> = withTimeoutOrNull(FRAMEWORK_CALL_TIMEOUT_MS) {
+    ): Collection<WifiP2pDevice>? = withTimeoutOrNull(FRAMEWORK_CALL_TIMEOUT_MS) {
         suspendCancellableCoroutine { continuation ->
             runCatching {
                 manager.requestPeers(channel) { peers ->
                     if (continuation.isActive) continuation.resume(peers.deviceList)
                 }
-            }.onFailure { if (continuation.isActive) continuation.resume(emptyList()) }
+            }.onFailure { if (continuation.isActive) continuation.resume(null) }
         }
-    } ?: emptyList()
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestPeers(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel
+    ): Collection<WifiP2pDevice> = requestPeersOrNull(manager, channel) ?: emptyList()
 
     // Same permission gate as the rest of this connector: NEARBY_WIFI_DEVICES/ACCESS_FINE_LOCATION
     // are requested by the connection UI before any T-Box join starts.
@@ -1233,6 +1279,12 @@ class TBoxWifiDirectConnector(
         /** The dash fell out of the peer list when discovery was stopped. See [attemptJoin]. */
         var peerListClearedOnStop = false
 
+        /** Discovery was left running because of the remembered peer-list-cleared quirk. */
+        var keptDiscoveryForQuirk = false
+
+        /** Peer discovery is currently running and has not been stopped yet. */
+        var discoveryLeftRunning = false
+
         /**
          * This process had a window on screen at least once while this join was running.
          *
@@ -1418,15 +1470,40 @@ class TBoxWifiDirectConnector(
         ): Boolean = wpsPin == null && !knownPeerListClearedOnStop
 
         /**
-         * When stopping discovery just evicted the discovered peer from the framework's peer list,
-         * attempt 0 (connecting by that evicted peer address) is guaranteed to be rejected with a
-         * bare `ERROR`. Skip straight to attempt 1 (credentials join or rediscover with discovery
-         * still running) instead of paying for the guaranteed rejection and retry delay.
+         * True only when the framework actually answered `requestPeers()` after
+         * `stopPeerDiscovery()` (non-null [peersAfterStop]) and the discovered peer disappeared.
+         * A timeout or exception (`peersAfterStop == null`) must never persist the quirk.
+         */
+        internal fun wasPeerClearedOnStop(
+            peerAddress: String?,
+            peersAfterStop: Collection<String>?
+        ): Boolean = peerAddress != null &&
+            peersAfterStop != null &&
+            peersAfterStop.none { it.equals(peerAddress, ignoreCase = true) }
+
+        /**
+         * When stopping discovery in this round just evicted the discovered peer from the
+         * framework's peer list, attempt 0 (connecting by that evicted peer address) is guaranteed
+         * to be rejected with a bare `ERROR`. Skip straight to attempt 1 instead of paying for the
+         * guaranteed rejection and retry delay.
          */
         internal fun shouldSkipFirstAddressAttempt(
-            peerListClearedOnStop: Boolean,
+            peerClearedThisRound: Boolean,
             hasPeer: Boolean
-        ): Boolean = peerListClearedOnStop && hasPeer
+        ): Boolean = peerClearedThisRound && hasPeer
+
+        /**
+         * Whether a `connect()` answer on the kept-discovery quirk path should clear the stored
+         * quirk so the next round/join falls back to the standard path. Fires only when an actual
+         * address-based attempt (`attempt == 0 && hasAddressPeer`) received a non-accepted answer
+         * (including `BUSY` and `ERROR`), never when `peer == null`.
+         */
+        internal fun shouldForgetPeerListClearedOnStopOnConnect(
+            keptDiscoveryForQuirk: Boolean,
+            attempt: Int,
+            hasAddressPeer: Boolean,
+            connectReason: Int?
+        ): Boolean = keptDiscoveryForQuirk && attempt == 0 && hasAddressPeer && connectReason != null
 
         /**
          * Whether a join round that was refused outright should be retried after a settle,
