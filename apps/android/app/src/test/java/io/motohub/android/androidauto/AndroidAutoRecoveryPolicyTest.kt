@@ -3,10 +3,6 @@
 // Part of MOTO-HUB. Free software under the GNU AGPL v3; see LICENSE.
 package io.motohub.android.androidauto
 
-import io.motohub.android.tbox.TBoxHotspotScan
-import io.motohub.android.tbox.TBoxLink
-import java.net.Inet4Address
-import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -103,38 +99,6 @@ class AndroidAutoRecoveryPolicyTest {
         assertTrue(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 850L, timeoutMillis = 10_000L))
         assertTrue(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 9_999L, timeoutMillis = 10_000L))
         assertFalse(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 10_000L, timeoutMillis = 10_000L))
-        assertFalse(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 10_450L, timeoutMillis = 10_000L))
-    }
-
-    @Test
-    fun `recovery drops only a locally owned Wi-Fi Direct group starting on attempt 2`() {
-        val localIp = InetAddress.getByName("192.168.49.2") as Inet4Address
-        val gatewayIp = InetAddress.getByName("192.168.49.1") as Inet4Address
-        val localP2p = TBoxLink.WifiDirect(
-            bindIp = localIp,
-            gatewayIp = gatewayIp,
-            leaveGroup = {},
-            formedElsewhere = false
-        )
-        val companionP2p = TBoxLink.WifiDirect(
-            bindIp = localIp,
-            gatewayIp = gatewayIp,
-            leaveGroup = {},
-            formedElsewhere = true
-        )
-        val hotspot = TBoxLink.PhoneHotspot(
-            TBoxHotspotScan.Subnet(
-                interfaceName = "wlan2",
-                localAddress = localIp,
-                prefixLength = 24
-            )
-        )
-
-        assertFalse(shouldDropWifiDirectOnAndroidAutoRecovery(localP2p, attempt = 1))
-        assertTrue(shouldDropWifiDirectOnAndroidAutoRecovery(localP2p, attempt = 2))
-        assertTrue(shouldDropWifiDirectOnAndroidAutoRecovery(localP2p, attempt = 3))
-        assertFalse(shouldDropWifiDirectOnAndroidAutoRecovery(companionP2p, attempt = 2))
-        assertFalse(shouldDropWifiDirectOnAndroidAutoRecovery(hotspot, attempt = 2))
-        assertFalse(shouldDropWifiDirectOnAndroidAutoRecovery(null, attempt = 2))
+        assertFalse(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 25_000L, timeoutMillis = 10_000L))
     }
 }

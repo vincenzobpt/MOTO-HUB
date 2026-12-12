@@ -580,7 +580,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
             if (result.isFailure && !shouldRediscoverAfterHandshakeFailure(firstAttemptElapsed, VIDEO_AREA_TIMEOUT_MS)) {
                 ProjectionEventLog.warning(
                     "ANDROID AUTO",
-                    "T-Box handshake timed out after ${VIDEO_AREA_TIMEOUT_MS / 1000}s; " +
+                    "T-Box handshake timed out after ${firstAttemptElapsed / 1_000L}s; " +
                         "not retrying: ${result.exceptionOrNull()?.message}"
                 )
             } else if (result.isFailure) {
@@ -1728,7 +1728,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         private const val NETWORK_REJOIN_WAIT_MILLIS = 75_000L
         private const val RECOVERY_RETRY_MILLIS = 5_000L
         private const val RECOVERY_GIVE_UP_MILLIS = 120_000L
-        private const val ESCALATED_LINK_SETTLE_MS = 1_500L
 
         /**
          * How long a dropped AAP session is held open before the session is given up on.
