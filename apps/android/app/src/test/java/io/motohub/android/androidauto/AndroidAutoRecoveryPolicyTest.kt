@@ -93,4 +93,12 @@ class AndroidAutoRecoveryPolicyTest {
             )
         )
     }
+
+    @Test
+    fun `handshake retries only after a fast failure, not after a full timeout`() {
+        assertTrue(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 850L, timeoutMillis = 10_000L))
+        assertTrue(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 9_999L, timeoutMillis = 10_000L))
+        assertFalse(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 10_000L, timeoutMillis = 10_000L))
+        assertFalse(shouldRediscoverAfterHandshakeFailure(elapsedMillis = 25_000L, timeoutMillis = 10_000L))
+    }
 }
