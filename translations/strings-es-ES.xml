@@ -2039,4 +2039,13 @@
     <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">Se está descargando una actualización. Conéctate a la moto cuando termine.</string>
     <string name="legacy_continue_e20b90c7">Continúa</string>
     <string name="legacy_mobile_data_ae326468">datos móviles</string>
+    <!-- Source: feature/diagnostics/ApplicationLogScreen.kt -->
+    <string name="legacy_filter_by_source_or_text_6d357ea6">Filtrar por origen o texto</string>
+    <string name="legacy_e_g_watchdog_fps_158fc3b8">p. ej. WATCHDOG, fps</string>
+    <string name="legacy_clear_search_be92afb">Borrar búsqueda</string>
+    <string name="legacy_all_1_d_49acfb94">Todas (%1$d)</string>
+    <string name="legacy_warn_1_d_dc1f0a50">Avisos+ (%1$d)</string>
+    <string name="legacy_errors_1_d_83e6224a">Errores (%1$d)</string>
+    <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d de %2$d entradas  /  las más recientes primero</string>
+    <string name="legacy_no_entries_match_the_current_filter_605d2976">Ninguna entrada coincide con el filtro actual.</string>
 </resources>

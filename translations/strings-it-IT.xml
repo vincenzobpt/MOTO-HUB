@@ -1463,4 +1463,13 @@
     <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">È in corso il download di un aggiornamento. Collegati alla moto quando è finito.</string>
     <string name="legacy_continue_e20b90c7">Prosegui</string>
     <string name="legacy_mobile_data_ae326468">i dati mobili</string>
+    <!-- Source: feature/diagnostics/ApplicationLogScreen.kt -->
+    <string name="legacy_filter_by_source_or_text_6d357ea6">Filtra per sorgente o testo</string>
+    <string name="legacy_e_g_watchdog_fps_158fc3b8">es. WATCHDOG, fps</string>
+    <string name="legacy_clear_search_be92afb">Cancella ricerca</string>
+    <string name="legacy_all_1_d_49acfb94">Tutti (%1$d)</string>
+    <string name="legacy_warn_1_d_dc1f0a50">Avvisi+ (%1$d)</string>
+    <string name="legacy_errors_1_d_83e6224a">Errori (%1$d)</string>
+    <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d di %2$d voci  /  più recenti prima</string>
+    <string name="legacy_no_entries_match_the_current_filter_605d2976">Nessuna voce corrisponde al filtro attuale.</string>
 </resources>

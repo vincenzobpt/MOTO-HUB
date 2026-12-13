@@ -2034,4 +2034,13 @@
     <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">업데이트를 다운로드하는 중입니다. 완료되면 오토바이에 연결하세요.</string>
     <string name="legacy_continue_e20b90c7">계속 직진</string>
     <string name="legacy_mobile_data_ae326468">모바일 데이터</string>
+    <!-- Source: feature/diagnostics/ApplicationLogScreen.kt -->
+    <string name="legacy_filter_by_source_or_text_6d357ea6">소스 또는 텍스트로 필터</string>
+    <string name="legacy_e_g_watchdog_fps_158fc3b8">예: WATCHDOG, fps</string>
+    <string name="legacy_clear_search_be92afb">검색 지우기</string>
+    <string name="legacy_all_1_d_49acfb94">전체 (%1$d)</string>
+    <string name="legacy_warn_1_d_dc1f0a50">경고+ (%1$d)</string>
+    <string name="legacy_errors_1_d_83e6224a">오류 (%1$d)</string>
+    <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%2$d개 중 %1$d개 항목 / 최신순</string>
+    <string name="legacy_no_entries_match_the_current_filter_605d2976">현재 필터와 일치하는 항목이 없습니다.</string>
 </resources>

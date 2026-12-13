@@ -2040,4 +2040,13 @@
     <string name="legacy_an_update_is_downloading_connect_to_the_motorcyc_fc4bb9c">Er wordt een update gedownload. Maak verbinding met de motor als die klaar is.</string>
     <string name="legacy_continue_e20b90c7">Doorgaan</string>
     <string name="legacy_mobile_data_ae326468">mobiele data</string>
+    <!-- Source: feature/diagnostics/ApplicationLogScreen.kt -->
+    <string name="legacy_filter_by_source_or_text_6d357ea6">Filteren op bron of tekst</string>
+    <string name="legacy_e_g_watchdog_fps_158fc3b8">bijv. WATCHDOG, fps</string>
+    <string name="legacy_clear_search_be92afb">Zoekopdracht wissen</string>
+    <string name="legacy_all_1_d_49acfb94">Alle (%1$d)</string>
+    <string name="legacy_warn_1_d_dc1f0a50">Waarsch.+ (%1$d)</string>
+    <string name="legacy_errors_1_d_83e6224a">Fouten (%1$d)</string>
+    <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d van %2$d items  /  nieuwste eerst</string>
+    <string name="legacy_no_entries_match_the_current_filter_605d2976">Geen items komen overeen met het huidige filter.</string>
 </resources>
