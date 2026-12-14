@@ -2043,4 +2043,11 @@
     <string name="legacy_errors_1_d_83e6224a">오류 (%1$d)</string>
     <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%2$d개 중 %1$d개 항목 / 최신순</string>
     <string name="legacy_no_entries_match_the_current_filter_605d2976">현재 필터와 일치하는 항목이 없습니다.</string>
+    <string name="legacy_shizuku_stopped_d8f7b926">Shizuku 중지됨</string>
+    <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">화면을 끈 미러링이 종료되었습니다. 탭하여 Shizuku를 다시 시작하세요.</string>
+    <string name="legacy_phone_screen_during_mirroring_7dedf106">미러링 중 휴대폰 화면</string>
+    <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">화면 끔: 휴대폰은 어두운 상태로 두고 계기판에 휴대폰 화면을 표시합니다. 전원 버튼을 누르면 켜집니다. 휴대폰을 잠그면 잠금을 해제할 때까지 계기판이 기다립니다.</string>
+    <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">화면 켬: 평소처럼 Android가 화면 공유를 요청합니다.</string>
+    <string name="legacy_screen_off_5dd9bfdb">화면 끔</string>
+    <string name="legacy_screen_on_7ee5fdf3">화면 켬</string>
 </resources>

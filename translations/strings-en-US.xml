@@ -2057,4 +2057,11 @@
     <string name="legacy_errors_1_d_83e6224a">Errors (%1$d)</string>
     <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d of %2$d entries  /  newest first</string>
     <string name="legacy_no_entries_match_the_current_filter_605d2976">No entries match the current filter.</string>
+    <string name="legacy_shizuku_stopped_d8f7b926">Shizuku stopped</string>
+    <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">Mirroring with the phone screen off ended. Tap to start Shizuku again.</string>
+    <string name="legacy_phone_screen_during_mirroring_7dedf106">Phone screen during mirroring</string>
+    <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">Screen off: the dashboard shows the phone\'s screen while the phone stays dark. The power key lights it. Lock the phone and the dashboard waits until you unlock it.</string>
+    <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">Screen on: as always, Android asks to share the screen.</string>
+    <string name="legacy_screen_off_5dd9bfdb">Screen off</string>
+    <string name="legacy_screen_on_7ee5fdf3">Screen on</string>
 </resources>

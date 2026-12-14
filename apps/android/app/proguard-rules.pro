@@ -32,3 +32,10 @@
 # runtime — which aborts protocol handling before the response is sent
 # (e.g. mediaSinkSetupRequest never reaches aapTransport.send()).
 -keep class io.motohub.android.aa.proto.** { *; }
+
+# Shizuku starts the user service by class name in its own process, and the binder contract is
+# matched by descriptor and transaction number on both sides: neither may be renamed or trimmed.
+-keep class io.motohub.android.shizuku.ScreenOffMirrorService { *; }
+-keep class io.motohub.android.shizuku.IScreenOffMirror { *; }
+-keep class io.motohub.android.shizuku.IScreenOffMirror$Stub { *; }
+-keep class io.motohub.android.shizuku.IScreenOffMirror$Stub$Proxy { *; }

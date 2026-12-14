@@ -2057,4 +2057,11 @@
     <string name="legacy_errors_1_d_83e6224a">ข้อผิดพลาด (%1$d)</string>
     <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d จาก %2$d รายการ  /  ใหม่สุดก่อน</string>
     <string name="legacy_no_entries_match_the_current_filter_605d2976">ไม่มีรายการที่ตรงกับตัวกรองปัจจุบัน</string>
+    <string name="legacy_shizuku_stopped_d8f7b926">Shizuku หยุดทำงาน</string>
+    <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">การสะท้อนหน้าจอขณะปิดหน้าจอสิ้นสุดแล้ว แตะเพื่อเริ่ม Shizuku อีกครั้ง</string>
+    <string name="legacy_phone_screen_during_mirroring_7dedf106">หน้าจอโทรศัพท์ระหว่างการสะท้อนหน้าจอ</string>
+    <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">ปิดหน้าจอ: แดชบอร์ดแสดงหน้าจอโทรศัพท์ขณะที่โทรศัพท์มืดอยู่ ปุ่มเปิดปิดจะทำให้หน้าจอสว่าง หากล็อกโทรศัพท์ แดชบอร์ดจะรอจนกว่าคุณจะปลดล็อก</string>
+    <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">เปิดหน้าจอ: เหมือนเดิม Android จะขอแชร์หน้าจอ</string>
+    <string name="legacy_screen_off_5dd9bfdb">ปิดหน้าจอ</string>
+    <string name="legacy_screen_on_7ee5fdf3">เปิดหน้าจอ</string>
 </resources>

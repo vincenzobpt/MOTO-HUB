@@ -71,6 +71,40 @@ ridedaemon / hudlib — GPL-3.0
     Upstream: https://github.com/vincenzobpt/ridedaemon-lib
     Related:  https://github.com/charliecharlieO-o/ridedaemon-android
 
+NOCTO (OpenUU-NG) and scrcpy — MIT / Apache-2.0
+  `apps/android/app/src/main/java/io/motohub/android/shizuku/ScreenOffMirrorService.kt`
+  (mirroring with the phone's screen off) adapts techniques from NOCTO's
+  privileged server — the copy of display 0 and the panel power through
+  SurfaceControl/DisplayControl — Copyright (c) 2026 onekb, MIT License; and
+  from scrcpy's shell-identity context and power calls, Copyright (C) Genymobile,
+  Apache License 2.0. Written for MOTO-HUB, not copied verbatim.
+    NOCTO:  https://github.com/onekb/OpenUU
+    scrcpy: https://github.com/Genymobile/scrcpy
+
+  NOCTO license:
+
+  MIT License
+
+  Copyright (c) 2026 onekb
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
 --------------------------------------------------------------------------------
 Third-party dependencies (fetched at build time, not vendored)
 --------------------------------------------------------------------------------

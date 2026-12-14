@@ -2048,4 +2048,11 @@
     <string name="legacy_errors_1_d_83e6224a">Erreurs (%1$d)</string>
     <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d sur %2$d entrées  /  les plus récentes d\'abord</string>
     <string name="legacy_no_entries_match_the_current_filter_605d2976">Aucune entrée ne correspond au filtre actuel.</string>
+    <string name="legacy_shizuku_stopped_d8f7b926">Shizuku s\'est arrêté</string>
+    <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">La recopie écran éteint s\'est arrêtée. Touchez pour redémarrer Shizuku.</string>
+    <string name="legacy_phone_screen_during_mirroring_7dedf106">Écran du téléphone pendant la recopie</string>
+    <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">Écran éteint : le tableau de bord affiche l\'écran du téléphone pendant que le téléphone reste noir. Le bouton marche/arrêt l\'allume. Si vous verrouillez le téléphone, le tableau de bord attend que vous le déverrouilliez.</string>
+    <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">Écran allumé : comme toujours, Android demande de partager l\'écran.</string>
+    <string name="legacy_screen_off_5dd9bfdb">Écran éteint</string>
+    <string name="legacy_screen_on_7ee5fdf3">Écran allumé</string>
 </resources>

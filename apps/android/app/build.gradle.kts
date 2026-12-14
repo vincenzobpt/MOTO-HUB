@@ -194,6 +194,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // IScreenOffMirror: the Binder contract with the Shizuku user service (shizuku/).
+        aidl = true
     }
 }
 
@@ -354,6 +356,9 @@ dependencies {
     // hudlib.aar is GPL-3.0 (the EasyConn/T-Box transport) and is required by CORE.
     implementation(files("libs/hudlib.aar"))
     implementation(libs.androidx.core.ktx)
+    // Shizuku (Apache-2.0): the shell-uid service behind mirroring with the phone's screen off (shizuku/).
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

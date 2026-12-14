@@ -10,6 +10,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
@@ -19,7 +20,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.motohub.android.R
 import io.motohub.android.encoding.AdaptiveVideoController
@@ -31,6 +34,8 @@ import io.motohub.android.encoding.VideoBackpressureGuard
 import io.motohub.android.androidauto.DisplayGeometry
 import io.motohub.android.androidauto.TBoxDisplayGeometryStore
 import io.motohub.android.feature.settings.MotoHubSettings
+import io.motohub.android.i18n.MotoHubStrings
+import io.motohub.android.shizuku.ScreenOffMirror
 import io.motohub.android.tbox.TBoxEvent
 import io.motohub.android.tbox.TBoxLinkResolver
 import io.motohub.android.tbox.TBoxModelProfile
@@ -62,6 +67,11 @@ import java.util.concurrent.atomic.AtomicLong
 class ProjectionSessionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaProjection: MediaProjection? = null
+    /** With the phone's screen off: the copy of the phone's screen Shizuku draws, in place of [virtualDisplay]. */
+    @Volatile private var shizukuMirror: AutoCloseable? = null
+    /** This session runs with the phone's screen off, through Shizuku, and has no screen-sharing consent. */
+    @Volatile private var screenOff = false
+    private var shizukuRecoveryJob: Job? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var encoder: AvcEncoder? = null
     /** Set only on the JPEG-stills path; null for every dash that receives video. */
@@ -125,7 +135,7 @@ class ProjectionSessionService : Service() {
     private var stopping = false
 
     private val autoDimRunnable = Runnable {
-        if (!stopping && mediaProjection != null && PhoneDisplayDimPreferences.isEnabled(this)) {
+        if (!stopping && mediaProjection != null && !screenOff && PhoneDisplayDimPreferences.isEnabled(this)) {
             setDisplayDimmed(true)
         }
     }
@@ -146,19 +156,37 @@ class ProjectionSessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_DIM_DISPLAY -> {
+                // With the phone's screen off there is nothing to dim, and a brightness change would light the panel.
+                if (screenOff && capturing.get()) return START_NOT_STICKY
                 if (mediaProjection != null) setDisplayDimmed(true) else stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_RESTORE_DISPLAY -> {
+                if (screenOff && capturing.get()) return START_NOT_STICKY
                 setDisplayDimmed(false)
                 if (mediaProjection == null) stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
 
-        ProjectionEventLog.record("SERVICE", "Projection request received.")
-        startForeground(NOTIFICATION_ID, createNotification())
+        // A second start while one runs keeps the first one's mode: startCapture ignores it anyway.
+        if (!capturing.get()) screenOff = intent?.getBooleanExtra(EXTRA_SCREEN_OFF, false) == true
+        ProjectionEventLog.record(
+            "SERVICE",
+            if (screenOff) "Projection request received (phone screen off, through Shizuku)." else "Projection request received."
+        )
+        // Explicit: the manifest declares both types, and mediaProjection without a consent throws on Android 14+.
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            createNotification(),
+            if (screenOff) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        )
         streamingLocks.acquire()
+        if (screenOff) {
+            serviceScope.launch { startCapture(null) }
+            return START_NOT_STICKY
+        }
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
@@ -168,7 +196,7 @@ class ProjectionSessionService : Service() {
             return START_NOT_STICKY
         }
 
-        serviceScope.launch { startCapture(resultCode, resultData) }
+        serviceScope.launch { startCapture(resultCode to resultData) }
         return START_NOT_STICKY
     }
 
@@ -188,7 +216,8 @@ class ProjectionSessionService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun startCapture(resultCode: Int, resultData: Intent) {
+    /** [consent] is the screen-sharing consent; null with the phone's screen off, where Shizuku copies the screen. */
+    private suspend fun startCapture(consent: Pair<Int, Intent>?) {
         if (stopping || !capturing.compareAndSet(false, true)) return
         ProjectionRuntime.publish(ProjectionRuntimeState.Starting)
         // Deliberately not named after a family: this runs before the session handle is in hand,
@@ -340,14 +369,17 @@ class ProjectionSessionService : Service() {
         if (stopping) return
 
         try {
-            val manager = getSystemService(MediaProjectionManager::class.java)
-            val projection = manager.getMediaProjection(resultCode, resultData)
-                ?: error("Android did not create the media projection")
+            val projection = consent?.let { (resultCode, resultData) ->
+                getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, resultData)
+                    ?: error("Android did not create the media projection")
+            }
             // A null handler makes MediaProjection build one on the calling thread, and this
             // runs on a coroutine dispatcher with no Looper - which threw before the capture
             // ever started. The callback only reports that projection stopped, so the main
             // thread is the right place to receive it.
-            projection.registerCallback(projectionCallback, mainHandler)
+            projection?.registerCallback(projectionCallback, mainHandler)
+            // Held from here, so a stop during the setup below ends it too.
+            mediaProjection = projection
             backpressureGuard = VideoBackpressureGuard()
             deliveryProbe = VideoDeliveryProbe()
             DashboardDeliveryMonitor.clear()
@@ -358,7 +390,7 @@ class ProjectionSessionService : Service() {
             // which every later call site already tolerates (`encoder?.`, and the adaptive
             // controller's onTick returns immediately on a null encoder).
             if (modelProfile.usesJpegStills) {
-                startJpegCapture(projection, profile, modelProfile, handle)
+                startJpegCapture(profile, modelProfile, handle)
                 return
             }
 
@@ -421,18 +453,8 @@ class ProjectionSessionService : Service() {
             }
             val surface = activeEncoder.inputSurface ?: error("AVC encoder has no input surface")
 
-            mediaProjection = projection
             encoder = activeEncoder
-            virtualDisplay = projection.createVirtualDisplay(
-                "MOTO-HUB capture",
-                profile.width,
-                profile.height,
-                modelProfile.virtualDisplayDpi ?: resources.displayMetrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
-                null,
-                null
-            ) ?: error("Virtual display was not created")
+            openCaptureDisplay(surface, profile, modelProfile)
             ProjectionRuntime.publish(ProjectionRuntimeState.Streaming)
             ProjectionEventLog.record("SERVICE", "Android capture and streaming are active.")
             adaptiveJob?.cancel()
@@ -451,6 +473,91 @@ class ProjectionSessionService : Service() {
             ProjectionEventLog.error("MIRROR", "Screen capture setup threw an exception.", failure)
             fail("Screen capture did not start: ${failure.message}")
         }
+    }
+
+    /**
+     * The display the dash is fed from, drawing into [surface]: the screen-sharing virtual display, or with the
+     * phone's screen off the copy of the phone's screen Shizuku makes.
+     */
+    private suspend fun openCaptureDisplay(surface: Surface, profile: EncoderProfile, modelProfile: TBoxModelProfile) {
+        val dpi = modelProfile.virtualDisplayDpi ?: resources.displayMetrics.densityDpi
+        if (!screenOff) {
+            // Null only when a stop already ran: stopSession clears it.
+            val projection = mediaProjection ?: error("Mirroring stopped during the setup")
+            virtualDisplay = projection.createVirtualDisplay(
+                "MOTO-HUB capture",
+                profile.width,
+                profile.height,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                surface,
+                null,
+                null
+            ) ?: error("Virtual display was not created")
+        } else {
+            val mirror = openShizukuMirror(surface, profile.width, profile.height, dpi)
+                ?: error("Shizuku did not make the copy of the phone's screen")
+            // A stop during the bind found nothing to close: the phone would stay awake and dark.
+            if (stopping) {
+                mirror.close()
+                error("Mirroring stopped during the setup")
+            }
+            shizukuMirror = mirror
+        }
+    }
+
+    private suspend fun openShizukuMirror(surface: Surface, width: Int, height: Int, dpi: Int): AutoCloseable? =
+        ScreenOffMirror.open(this, surface, width, height, dpi) {
+            serviceScope.launch { recoverShizukuMirror(surface, width, height, dpi) }
+        }
+
+    /**
+     * Shizuku died under a screen-off session and took the copy of the screen with it. Shizuku is waited for
+     * (a Shizuku with its watchdog on restarts within seconds) and the copy rebuilt on the same surface; after
+     * [SHIZUKU_RECOVERY_MILLIS] the session ends and the rider is told.
+     */
+    private fun recoverShizukuMirror(surface: Surface, width: Int, height: Int, dpi: Int) {
+        if (stopping || shizukuRecoveryJob?.isActive == true) return
+        shizukuMirror?.close()
+        shizukuMirror = null
+        ProjectionEventLog.warning("SHIZUKU", "Shizuku stopped during mirroring with the phone screen off; waiting for it.")
+        shizukuRecoveryJob = serviceScope.launch {
+            val deadline = SystemClock.elapsedRealtime() + SHIZUKU_RECOVERY_MILLIS
+            while (!stopping && SystemClock.elapsedRealtime() < deadline) {
+                delay(SHIZUKU_RETRY_MILLIS)
+                if (!ScreenOffMirror.ready()) continue
+                val mirror = openShizukuMirror(surface, width, height, dpi) ?: continue
+                if (stopping) {
+                    mirror.close()
+                    return@launch
+                }
+                shizukuMirror = mirror
+                encoder?.requestSyncFrame("Copy of the phone's screen rebuilt after Shizuku restarted")
+                ProjectionEventLog.record("SHIZUKU", "Copy of the phone's screen rebuilt after Shizuku restarted.")
+                return@launch
+            }
+            if (!stopping) {
+                notifyShizukuStopped()
+                fail("Shizuku stopped: mirroring with the phone screen off ended.")
+            }
+        }
+    }
+
+    /** Tapped, it opens Shizuku, where the rider starts it again. */
+    private fun notifyShizukuStopped() {
+        val launch = packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(MotoHubStrings.get("Shizuku stopped"))
+            .setContentText(MotoHubStrings.get("Mirroring with the phone screen off ended. Tap to start Shizuku again."))
+            .setAutoCancel(true)
+            .apply {
+                if (launch != null) {
+                    setContentIntent(PendingIntent.getActivity(this@ProjectionSessionService, 3, launch, PendingIntent.FLAG_IMMUTABLE))
+                }
+            }
+            .build()
+        runCatching { getSystemService(NotificationManager::class.java).notify(SHIZUKU_NOTIFICATION_ID, notification) }
     }
 
     private fun fail(message: String) {
@@ -654,6 +761,10 @@ class ProjectionSessionService : Service() {
         streamingLocks.release()
         virtualDisplay?.release()
         virtualDisplay = null
+        shizukuRecoveryJob?.cancel()
+        shizukuRecoveryJob = null
+        shizukuMirror?.close()
+        shizukuMirror = null
         encoder?.stop()
         encoder = null
         jpegSource?.stop()
@@ -717,7 +828,7 @@ class ProjectionSessionService : Service() {
                 getString(R.string.restore_phone_display),
                 serviceAction(ACTION_RESTORE_DISPLAY, 1)
             )
-        } else if (PhoneDisplayDimmer.canDim(this)) {
+        } else if (!screenOff && PhoneDisplayDimmer.canDim(this)) {
             builder.addAction(
                 R.drawable.ic_notification,
                 getString(R.string.dim_phone_display),
@@ -744,7 +855,7 @@ class ProjectionSessionService : Service() {
 
     private fun scheduleAutoDim() {
         mainHandler.removeCallbacks(autoDimRunnable)
-        if (PhoneDisplayDimPreferences.isEnabled(this) && PhoneDisplayDimmer.canDim(this)) {
+        if (!screenOff && PhoneDisplayDimPreferences.isEnabled(this) && PhoneDisplayDimmer.canDim(this)) {
             mainHandler.postDelayed(autoDimRunnable, AUTO_DIM_DELAY_MS)
         }
     }
@@ -803,6 +914,11 @@ class ProjectionSessionService : Service() {
         private const val ACTION_RESTORE_DISPLAY = "io.motohub.android.action.RESTORE_DISPLAY"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
+        private const val EXTRA_SCREEN_OFF = "screen_off"
+        private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        private const val SHIZUKU_NOTIFICATION_ID = 4102
+        private const val SHIZUKU_RECOVERY_MILLIS = 20_000L
+        private const val SHIZUKU_RETRY_MILLIS = 1_000L
         private const val VIDEO_AREA_TIMEOUT_MS = 10_000L
         private const val AUTO_DIM_DELAY_MS = 5_000L
         private const val ADAPTIVE_TICK_MS = 5_000L
@@ -817,10 +933,20 @@ class ProjectionSessionService : Service() {
          * (ForegroundServiceStartNotAllowedException - Xiaomi, rider D0E3-143E-20CC, two out of
          * two). The caller holds the consent and retries once the activity is back in front.
          */
-        fun start(context: Context, resultCode: Int, resultData: Intent): Boolean {
-            val intent = Intent(context, ProjectionSessionService::class.java)
+        fun start(context: Context, resultCode: Int, resultData: Intent): Boolean = start(
+            context,
+            Intent(context, ProjectionSessionService::class.java)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, resultData)
+        )
+
+        /** Mirroring with the phone's screen off: Shizuku copies the phone's screen, no screen-sharing consent. */
+        fun startScreenOff(context: Context): Boolean = start(
+            context,
+            Intent(context, ProjectionSessionService::class.java).putExtra(EXTRA_SCREEN_OFF, true)
+        )
+
+        private fun start(context: Context, intent: Intent): Boolean {
             return runCatching { ContextCompat.startForegroundService(context, intent) }
                 .onFailure { failure ->
                     ProjectionEventLog.error(
@@ -860,8 +986,7 @@ class ProjectionSessionService : Service() {
      * two share only the media projection and the virtual-display call; there is no encoder here,
      * no bitrate to adapt and no access units, so none of the surrounding machinery applies.
      */
-    private fun startJpegCapture(
-        projection: android.media.projection.MediaProjection,
+    private suspend fun startJpegCapture(
         profile: EncoderProfile,
         modelProfile: TBoxModelProfile,
         handle: TBoxSessionHandle
@@ -893,17 +1018,7 @@ class ProjectionSessionService : Service() {
         source.start()
         val surface = source.surface ?: error("JPEG capture has no surface")
         jpegSource = source
-        mediaProjection = projection
-        virtualDisplay = projection.createVirtualDisplay(
-            "MOTO-HUB capture",
-            profile.width,
-            profile.height,
-            modelProfile.virtualDisplayDpi ?: resources.displayMetrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            surface,
-            null,
-            null
-        ) ?: error("Virtual display was not created")
+        openCaptureDisplay(surface, profile, modelProfile)
         ProjectionRuntime.publish(ProjectionRuntimeState.Streaming)
         ProjectionEventLog.record(
             "SERVICE",

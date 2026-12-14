@@ -87,6 +87,9 @@ import io.motohub.android.feature.home.WireVerdictDialog
 import io.motohub.android.feature.androidauto.AndroidAutoHelpScreen
 import io.motohub.android.feature.androidauto.AndroidAutoPreviewScreen
 import io.motohub.android.feature.androidauto.CompanionConflictGateDialog
+import io.motohub.android.feature.home.MirrorScreenChoiceDialog
+import io.motohub.android.session.MirrorScreenPreferences
+import io.motohub.android.shizuku.ScreenOffMirror
 import io.motohub.android.feature.androidauto.rememberCompanionConflictGate
 import io.motohub.android.feature.controls.HandlebarTeachPrerequisiteRequest
 import io.motohub.android.feature.diagnostics.BleExplorerScreen
@@ -634,6 +637,7 @@ class MainActivity : ComponentActivity() {
                 // moment a projection is about to start, so what the rider is shown is the state
                 // of their phone right now rather than the fact that a companion app exists.
                 val companionConflictGate = rememberCompanionConflictGate()
+                var showMirrorScreenChoice by remember { mutableStateOf(false) }
                 var externalDisplayPermissionPending by rememberSaveable { mutableStateOf(false) }
                 // Mirrors androidAutoPermissionPending for the phone-only path (see
                 // startPhoneOnlyBridge below) - a real T-Box session and a phone-only one both
@@ -786,20 +790,37 @@ class MainActivity : ComponentActivity() {
                 // Hoisted out of the home screen's callbacks so autostart can run the exact same
                 // sequence a tap does - permission checks included - instead of a second, subtly
                 // different copy of it.
-                val startMirroring: () -> Unit = {
+                val requestScreenSharing: () -> Unit = {
+                    val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                    if (notificationGranted) {
+                        projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                    } else {
+                        projectionPermissionPending = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                // No screen-sharing consent: Shizuku copies the phone's screen while the phone stays dark.
+                val startScreenOffMirroring: () -> Unit = {
+                    if (ProjectionSessionService.startScreenOff(context)) {
+                        viewModel.onProjectionRequested()
+                    } else {
+                        viewModel.onProjectionCancelled()
+                    }
+                }
+                // [interactive]: a tap, with the rider there to answer. Autostart takes the last choice.
+                val startMirroring: (Boolean) -> Unit = { interactive ->
                     // Mirroring needs the same reverse ports Android Auto does, and used to walk
                     // into the conflict with nothing said at all - only the AA path warned.
                     companionConflictGate.gate("Mirroring") {
-                        val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            ) == PackageManager.PERMISSION_GRANTED
-                        if (notificationGranted) {
-                            projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
-                        } else {
-                            projectionPermissionPending = true
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        when {
+                            interactive && ScreenOffMirror.available() -> showMirrorScreenChoice = true
+                            !interactive && ScreenOffMirror.ready() && MirrorScreenPreferences.screenOff(context) ->
+                                startScreenOffMirroring()
+                            else -> requestScreenSharing()
                         }
                     }
                 }
@@ -1109,7 +1130,7 @@ class MainActivity : ComponentActivity() {
                             // top of it.
                             delay(AUTOSTART_ON_CONNECT_DELAY_MS)
                             when (service) {
-                                AutostartService.MIRRORING -> startMirroring()
+                                AutostartService.MIRRORING -> startMirroring(false)
                                 AutostartService.ANDROID_AUTO -> startAndroidAutoWithWarning()
                                 AutostartService.RIDE_DASHBOARD -> Unit
                             }
@@ -1651,7 +1672,7 @@ class MainActivity : ComponentActivity() {
                         diagnosticsOffer = profileTrialDiagnostics,
                         onStartProjection = {
                             ProjectionEventLog.record("MIRROR", "User selected mirroring mode.")
-                            startMirroring()
+                            startMirroring(true)
                         },
                         androidAutoActive = androidAutoActive,
                         androidAutoStreaming = androidAutoStreaming,
@@ -1958,6 +1979,24 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 CompanionConflictGateDialog(companionConflictGate)
+                if (showMirrorScreenChoice) {
+                    MirrorScreenChoiceDialog(
+                        onChoose = { screenOff ->
+                            showMirrorScreenChoice = false
+                            MirrorScreenPreferences.choose(context, screenOff)
+                            ProjectionEventLog.record("MIRROR", "Rider chose the phone screen ${if (screenOff) "off (Shizuku)" else "on"}.")
+                            when {
+                                !screenOff -> requestScreenSharing()
+                                ScreenOffMirror.ready() -> startScreenOffMirroring()
+                                // Shizuku runs but has not let MOTO-HUB in yet: its own dialog first.
+                                else -> ScreenOffMirror.requestPermission { granted ->
+                                    if (granted) startScreenOffMirroring() else requestScreenSharing()
+                                }
+                            }
+                        },
+                        onDismiss = { showMirrorScreenChoice = false }
+                    )
+                }
                 // Asked only of riders who never opted in; the scheduler raises this after a
                 // crash and clears it on either answer. Queued behind the safety disclaimer,
                 // which cannot be dismissed and would otherwise sit under it.

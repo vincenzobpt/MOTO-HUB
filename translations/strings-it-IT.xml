@@ -1472,4 +1472,11 @@
     <string name="legacy_errors_1_d_83e6224a">Errori (%1$d)</string>
     <string name="legacy_1_d_of_2_d_entries_newest_first_d615693">%1$d di %2$d voci  /  più recenti prima</string>
     <string name="legacy_no_entries_match_the_current_filter_605d2976">Nessuna voce corrisponde al filtro attuale.</string>
+    <string name="legacy_shizuku_stopped_d8f7b926">Shizuku si è fermato</string>
+    <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">Il mirroring a schermo spento è terminato. Tocca per riavviare Shizuku.</string>
+    <string name="legacy_phone_screen_during_mirroring_7dedf106">Schermo del telefono durante il mirroring</string>
+    <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">Schermo spento: il cruscotto mostra lo schermo del telefono mentre il telefono resta nero. Il tasto di accensione lo illumina. Se blocchi il telefono, il cruscotto aspetta che lo sblocchi.</string>
+    <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">Schermo acceso: come sempre, Android chiede di condividere lo schermo.</string>
+    <string name="legacy_screen_off_5dd9bfdb">Schermo spento</string>
+    <string name="legacy_screen_on_7ee5fdf3">Schermo acceso</string>
 </resources>
