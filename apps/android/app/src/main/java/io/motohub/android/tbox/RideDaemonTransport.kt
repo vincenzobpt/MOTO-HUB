@@ -907,6 +907,8 @@ class RideDaemonTransport(
         }
     }
 
+    override fun hasDashPulledVideo(): Boolean = dashVideoPulls.get() > 0L
+
     /**
      * A transient overlap is recoverable: wait briefly for the bounded queue to accept the
      * access unit. Only a queue that remains blocked for the grace period is reported as a
