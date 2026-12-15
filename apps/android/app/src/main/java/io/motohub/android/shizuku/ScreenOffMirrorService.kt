@@ -272,24 +272,26 @@ class ScreenOffMirrorService() : IScreenOffMirror.Stub() {
     }
 
     /** Android 14: DisplayControl lives in services.jar, with its JNI in libandroid_servers. */
-    private val displayControl: Class<*>? by lazy {
-        try {
-            val create = Class.forName("com.android.internal.os.ClassLoaderFactory").getDeclaredMethod(
-                "createClassLoader", String::class.java, String::class.java, String::class.java,
-                ClassLoader::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java,
-            )
-            val loader = create.invoke(
-                null, android.system.Os.getenv("SYSTEMSERVERCLASSPATH"), null, null, ClassLoader.getSystemClassLoader(), 0, true, null,
-            ) as ClassLoader
-            val cls = loader.loadClass("com.android.server.display.DisplayControl")
-            val load = Runtime::class.java.getDeclaredMethod("loadLibrary0", Class::class.java, String::class.java)
-            load.isAccessible = true
-            load.invoke(Runtime.getRuntime(), cls, "android_servers")
-            cls
-        } catch (t: Throwable) {
-            Log.w(TAG, "DisplayControl unavailable", t)
-            null
-        }
+    private val displayControl: Class<*>? by lazy { loadDisplayControl() }
+
+    // Runs in Shizuku's shell app_process, not under the app's targetSdk hidden-API policy.
+    @SuppressLint("BlockedPrivateApi")
+    private fun loadDisplayControl(): Class<*>? = try {
+        val create = Class.forName("com.android.internal.os.ClassLoaderFactory").getDeclaredMethod(
+            "createClassLoader", String::class.java, String::class.java, String::class.java,
+            ClassLoader::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java,
+        )
+        val loader = create.invoke(
+            null, android.system.Os.getenv("SYSTEMSERVERCLASSPATH"), null, null, ClassLoader.getSystemClassLoader(), 0, true, null,
+        ) as ClassLoader
+        val cls = loader.loadClass("com.android.server.display.DisplayControl")
+        val load = Runtime::class.java.getDeclaredMethod("loadLibrary0", Class::class.java, String::class.java)
+        load.isAccessible = true
+        load.invoke(Runtime.getRuntime(), cls, "android_servers")
+        cls
+    } catch (t: Throwable) {
+        Log.w(TAG, "DisplayControl unavailable", t)
+        null
     }
 
     // ---- Power: IPowerManager, as scrcpy calls it ----
