@@ -29,6 +29,7 @@ import io.motohub.android.encoding.AdaptiveVideoController
 import io.motohub.android.encoding.AvcEncoder
 import io.motohub.android.encoding.EncoderProfile
 import io.motohub.android.encoding.JpegDisplaySource
+import io.motohub.android.encoding.SurfaceFramePacer
 import io.motohub.android.encoding.VideoDeliveryProbe
 import io.motohub.android.encoding.VideoBackpressureGuard
 import io.motohub.android.androidauto.DisplayGeometry
@@ -73,6 +74,7 @@ class ProjectionSessionService : Service() {
     @Volatile private var screenOff = false
     private var shizukuRecoveryJob: Job? = null
     private var virtualDisplay: VirtualDisplay? = null
+    private var framePacer: SurfaceFramePacer? = null
     private var encoder: AvcEncoder? = null
     /** Set only on the JPEG-stills path; null for every dash that receives video. */
     private var jpegSource: JpegDisplaySource? = null
@@ -452,9 +454,35 @@ class ProjectionSessionService : Service() {
                 activeEncoder.requestSyncFrame("TFT consumer already requested video")
             }
             val surface = activeEncoder.inputSurface ?: error("AVC encoder has no input surface")
+            val pacedSurface = if (MotoHubSettings.mirroringFramePacer(this)) {
+                val pacer = SurfaceFramePacer(
+                    outputSurface = surface,
+                    width = profile.width,
+                    height = profile.height,
+                    maxFrameRate = profile.frameRate,
+                    onFailure = { failure ->
+                        serviceScope.launch {
+                            if (!stopping) fail("Mirroring frame pacer stopped: ${failure.message}")
+                        }
+                    }
+                )
+                pacer.start()?.also {
+                    framePacer = pacer
+                    activeEncoder.setFrameCapListener { cap -> pacer.setFrameCap(cap) }
+                } ?: run {
+                    ProjectionEventLog.warning(
+                        "ENCODER",
+                        "Mirroring surface frame pacer unavailable; feeding capture display directly to encoder."
+                    )
+                    pacer.release()
+                    null
+                }
+            } else {
+                null
+            }
 
             encoder = activeEncoder
-            openCaptureDisplay(surface, profile, modelProfile)
+            openCaptureDisplay(pacedSurface ?: surface, profile, modelProfile)
             ProjectionRuntime.publish(ProjectionRuntimeState.Streaming)
             ProjectionEventLog.record("SERVICE", "Android capture and streaming are active.")
             adaptiveJob?.cancel()
@@ -767,8 +795,17 @@ class ProjectionSessionService : Service() {
         shizukuRecoveryJob = null
         shizukuMirror?.close()
         shizukuMirror = null
-        encoder?.stop()
+        val pacerToRelease = framePacer
+        framePacer = null
+        val encoderToStop = encoder
         encoder = null
+        if (pacerToRelease != null) {
+            pacerToRelease.release {
+                encoderToStop?.stop()
+            }
+        } else {
+            encoderToStop?.stop()
+        }
         jpegSource?.stop()
         jpegSource = null
         adaptiveVideoController.reset()
