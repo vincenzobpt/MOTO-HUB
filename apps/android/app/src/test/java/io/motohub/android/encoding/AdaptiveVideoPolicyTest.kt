@@ -348,4 +348,84 @@ class AdaptiveVideoPolicyTest {
         assertEquals(15, afterExpiry.lostThisTick)
         assertTrue(afterExpiry.decision.linkFactor < AdaptiveVideoPolicy.LINK_SHED)
     }
+
+    @Test
+    fun `fast recovery between adaptive ticks absorbs outage drops without penalising the link`() {
+        val state = AdaptiveVideoLinkState()
+        state.onStreamStarted(totalLostFrames = 10L)
+        val healthy = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 10L,
+                awaitingStreamStart = false,
+                nowElapsedMs = 5_000L
+            )
+        )
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, healthy.decision.linkFactor, 0.001f)
+
+        state.onLinkRecovered(totalLostFrames = 75L)
+
+        val postRecovery = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 75L,
+                awaitingStreamStart = false,
+                nowElapsedMs = 10_000L
+            )
+        )
+        assertEquals(0, postRecovery.lostThisTick)
+        assertEquals(AdaptiveVideoPolicy.LINK_MAX, postRecovery.decision.linkFactor, 0.001f)
+        assertEquals(2_000_000, postRecovery.decision.bitrate)
+        assertEquals(24, postRecovery.decision.frameRate)
+    }
+
+    @Test
+    fun `onLinkRecovered re-arms the bounded startup loss gate for the recovered handshake`() {
+        val state = AdaptiveVideoLinkState()
+        state.onTick(
+            baseBitrate = 2_000_000,
+            ceilingFrameRate = 24,
+            thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+            totalLostFrames = 10L,
+            awaitingStreamStart = true,
+            nowElapsedMs = 5_000L,
+            startupGateTimeoutMs = 20_000L
+        )
+        val expired = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 25L,
+                awaitingStreamStart = true,
+                nowElapsedMs = 25_000L,
+                startupGateTimeoutMs = 20_000L
+            )
+        )
+        assertTrue(expired.startupGateJustExpired)
+        val factorBeforeRecovery = state.linkFactor
+
+        state.onLinkRecovered(totalLostFrames = 65L)
+        assertFalse(state.startupGateExpired)
+        assertEquals(65L, state.lastLostFrames)
+
+        val waiting = requireNotNull(
+            state.onTick(
+                baseBitrate = 2_000_000,
+                ceilingFrameRate = 24,
+                thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+                totalLostFrames = 85L,
+                awaitingStreamStart = true,
+                nowElapsedMs = 30_000L,
+                startupGateTimeoutMs = 20_000L
+            )
+        )
+        assertEquals(0, waiting.lostThisTick)
+        assertFalse(waiting.startupGateJustExpired)
+        assertEquals(factorBeforeRecovery, waiting.decision.linkFactor, 0.001f)
+    }
 }
