@@ -26,6 +26,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** The scan ended without hearing the dash: it may still be booting, unlike an answer that refuses. */
+internal class DashNotHeardException(message: String) : IllegalStateException(message)
+
 /**
  * Puts a KTEY dash on a network over Bluetooth. This EyLink variant (Kove 450 Rally, field log
  * 30C1-136A-AF70) names no network in its QR and raises none: the phone hosts one and tells the
@@ -135,9 +138,14 @@ internal class EyLinkBleLink(
      * Runs the exchange. Fails, never throws, for everything a rider can act on. Whatever it fails
      * with has already released the radio; a success leaves that to [close].
      */
-    suspend fun provision(name: String, scanTimeoutMillis: Long = SCAN_TIMEOUT_MS): Result<Provisioned> =
+    suspend fun provision(
+        name: String,
+        scanTimeoutMillis: Long = SCAN_TIMEOUT_MS,
+        /** The dash itself when it was already found, so it is not scanned for by [name]. */
+        known: BluetoothDevice? = null
+    ): Result<Provisioned> =
         try {
-            Result.success(runExchange(name, scanTimeoutMillis))
+            Result.success(runExchange(name, scanTimeoutMillis, known))
         } catch (cancellation: CancellationException) {
             close()
             throw cancellation
@@ -153,12 +161,21 @@ internal class EyLinkBleLink(
         hosted?.close()
     }
 
-    private suspend fun runExchange(name: String, scanTimeoutMillis: Long): Provisioned {
-        val device = findDash(name, scanTimeoutMillis)
+    private suspend fun runExchange(name: String, scanTimeoutMillis: Long, known: BluetoothDevice?): Provisioned {
+        check(known == null || bluetooth?.isEnabled == true) { "Bluetooth is off. Turn it on and connect again." }
+        val device = known ?: findDash(name, scanTimeoutMillis)
         val dashName = device.name ?: name
         log("Found $dashName; connecting over Bluetooth.")
 
-        val service = connect(device)
+        val service = try {
+            connect(device)
+        } catch (failure: IllegalStateException) {
+            // Not scanned for, so a dash that is off or still booting shows up here instead. One that
+            // listed its services is there, and its refusal stays a refusal.
+            val silent = known != null && gatt?.services?.isEmpty() == true
+            if (!silent || failure is CancellationException) throw failure
+            throw DashNotHeardException("The dashboard never answered on Bluetooth: ${failure.message}")
+        }
         log(
             "Bluetooth services found. TCP control ${service.has(TCP_CONTROL_FLAG)}, " +
                 "TCP mirror ${service.has(TCP_MIRROR_FLAG)}."
@@ -298,7 +315,12 @@ internal class EyLinkBleLink(
         return null
     }
 
-    private companion object {
+    companion object {
+        /** Whether a connected device is an EyLink dash: the service id alone is not a registered one. */
+        fun isOfferedBy(gatt: BluetoothGatt): Boolean =
+            runCatching { gatt.getService(SERVICE) }.getOrNull()
+                ?.let { service -> listOf(SSID, PASSWORD, CONNECT).all { service.getCharacteristic(it) != null } } == true
+
         val SERVICE: UUID = eyUuid("aaa0")
         val DASH_IP: UUID = eyUuid("aaa1")
         val SSID: UUID = eyUuid("aaa2")

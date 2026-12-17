@@ -23,6 +23,7 @@ import io.motohub.android.tbox.TBoxProtocolMemory
 import io.motohub.android.tbox.TBoxNetworkConnectors
 import io.motohub.android.tbox.TBoxSessionHandle
 import io.motohub.android.tbox.TBoxSessionRegistry
+import io.motohub.android.tbox.motorcycleFor
 
 /**
  * Why the last AIDL connect failed, kept where the bridge can read it after [CoreTBoxConnector.connect]
@@ -148,10 +149,11 @@ class CoreTBoxConnector(private val context: Context) {
             return false
         }
         ProjectionEventLog.record("IPC_TBOX", "AIDL connect: T-Box link established (${link.label}).")
-        val requestedOverride = ProfileOverride.byKey(profile.profileOverrideKey)
+        val motorcycle = link.motorcycleFor(profile)
+        val requestedOverride = ProfileOverride.byKey(motorcycle.profileOverrideKey)
         ProjectionEventLog.record(
             "PROFILE",
-            "AIDL connect: resolving protocol profile: modelId=${profile.modelId ?: "none"}, " +
+            "AIDL connect: resolving protocol profile: modelId=${motorcycle.modelId ?: "none"}, " +
                 "override=${requestedOverride.key}, connectionMode=${profile.connectionMode}."
         )
         // A dash whose family we already learned is routed straight there. Discovery can answer
@@ -159,13 +161,13 @@ class CoreTBoxConnector(private val context: Context) {
         // wake probes before anything else is tried - the difference a rider sees between pinning
         // the profile by hand and leaving it on Auto. Only ever a shortcut: a pinned override wins,
         // and only non-EasyConn families are ever remembered.
-        val learnedProfile = if (requestedOverride == ProfileOverride.AUTO) {
+        val learnedProfile = if (requestedOverride == ProfileOverride.AUTO && motorcycle === profile) {
             TBoxProtocolMemory(context).learnedFamily(profile.ssid)
-                ?.let { family -> TBoxModelProfile.shortcutFor(family, profile.modelId) }
+                ?.let { family -> TBoxModelProfile.shortcutFor(family, motorcycle.modelId) }
         } else {
             null
         }
-        val resolvedProfile = learnedProfile ?: TBoxModelProfile.resolve(profile.modelId, null, requestedOverride)
+        val resolvedProfile = learnedProfile ?: TBoxModelProfile.resolve(motorcycle.modelId, null, requestedOverride)
         learnedProfile?.let {
             ProjectionEventLog.record(
                 "PROFILE",
@@ -173,8 +175,8 @@ class CoreTBoxConnector(private val context: Context) {
                     "to that transport instead of letting EasyConn discovery time out first."
             )
         }
-        transport.configureProtocolProfile(resolvedProfile, profile)
-        val discovered = transport.discover(link, profile.modelId)
+        transport.configureProtocolProfile(resolvedProfile, motorcycle)
+        val discovered = transport.discover(link, motorcycle.modelId)
         val host = discovered.getOrElse {
             // Named after the transport that actually ran. Saying "EasyConn" whatever the family
             // was is not cosmetic: it is the first line a reader meets in a failing log, and on a
@@ -221,8 +223,8 @@ class CoreTBoxConnector(private val context: Context) {
         transport.discoverySwitchedProfile?.let { discoveredProfile ->
             TBoxProtocolMemory(context).remember(profile.ssid, discoveredProfile.transportFamily)
         }
-        capabilityStore.recordDiscovery(profile, host)
-        val handle = TBoxSessionHandle(transport, host, networkConnector, profile, link)
+        capabilityStore.recordDiscovery(motorcycle, host)
+        val handle = TBoxSessionHandle(transport, host, networkConnector, motorcycle, link)
         TBoxSessionRegistry.install(handle)
         installedHandle = handle
         ProjectionEventLog.record("IPC_TBOX", "AIDL connect: session installed; READY.")

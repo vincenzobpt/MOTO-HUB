@@ -31,6 +31,7 @@ import io.motohub.android.tbox.TBoxCapabilityStore
 import io.motohub.android.tbox.TBoxAccessPointMemory
 import io.motohub.android.tbox.TBoxLink
 import io.motohub.android.tbox.TBoxLinkResolver
+import io.motohub.android.tbox.motorcycleFor
 import io.motohub.android.tbox.shouldOfferPhoneHotspot
 import io.motohub.android.tbox.TBoxModelProfile
 import io.motohub.android.tbox.TBoxProtocolMemory
@@ -749,10 +750,11 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 )
-                val requestedOverride = ProfileOverride.byKey(profile.profileOverrideKey)
+                val motorcycle = establishedLink.motorcycleFor(profile)
+                val requestedOverride = ProfileOverride.byKey(motorcycle.profileOverrideKey)
                 ProjectionEventLog.record(
                     "PROFILE",
-                    "Resolving protocol profile: modelId=${profile.modelId ?: "none"}, " +
+                    "Resolving protocol profile: modelId=${motorcycle.modelId ?: "none"}, " +
                         "override=${requestedOverride.key}, connectionMode=${profile.connectionMode}."
                 )
                 // A dash whose family we already learned is routed straight there, instead of
@@ -760,9 +762,9 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                 // probes). A pinned override always wins, and only non-EasyConn families are ever
                 // remembered, so this can only ever save time.
                 val protocolMemory = TBoxProtocolMemory(getApplication())
-                val learnedProfile = if (requestedOverride == ProfileOverride.AUTO) {
+                val learnedProfile = if (requestedOverride == ProfileOverride.AUTO && motorcycle === profile) {
                     protocolMemory.learnedFamily(profile.ssid)
-                        ?.let { family -> TBoxModelProfile.shortcutFor(family, profile.modelId) }
+                        ?.let { family -> TBoxModelProfile.shortcutFor(family, motorcycle.modelId) }
                 } else {
                     null
                 }
@@ -774,9 +776,9 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val resolvedProfile =
-                    learnedProfile ?: TBoxModelProfile.resolve(profile.modelId, null, requestedOverride)
-                transport.configureProtocolProfile(resolvedProfile, profile)
-                val discovered = transport.discover(establishedLink, profile.modelId)
+                    learnedProfile ?: TBoxModelProfile.resolve(motorcycle.modelId, null, requestedOverride)
+                transport.configureProtocolProfile(resolvedProfile, motorcycle)
+                val discovered = transport.discover(establishedLink, motorcycle.modelId)
                 val discoveryFailure = discovered.exceptionOrNull()
                 if (discoveryFailure != null) {
                     // The family that actually ran, not always EasyConn - see CoreTBoxConnector.
@@ -811,13 +813,13 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                 transport.discoverySwitchedProfile?.let { discoveredProfile ->
                     protocolMemory.remember(profile.ssid, discoveredProfile.transportFamily)
                 }
-                capabilityStore.recordDiscovery(profile, host)
+                capabilityStore.recordDiscovery(motorcycle, host)
                 ProjectionEventLog.record(
                     "DISCOVERY",
                     "EasyConn service found at ${host.ipAddress}:${host.port}; package=${host.packageName}."
                 )
                 TBoxSessionRegistry.install(
-                    TBoxSessionHandle(transport, host, networkConnector, profile, establishedLink)
+                    TBoxSessionHandle(transport, host, networkConnector, motorcycle, establishedLink)
                 )
                 sessionInstalled = true
                 ProjectionEventLog.record("SESSION", "T-Box session handle installed; state is READY.")

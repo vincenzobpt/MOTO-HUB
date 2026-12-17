@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import android.net.nsd.NsdManager
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
+import io.motohub.android.session.MotorcycleProfile
 import io.motohub.android.session.ProjectionEventLog
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -113,7 +114,9 @@ sealed interface TBoxLink {
          * rider turned on by hand - theirs to keep - and, for one this app created, the call that
          * takes the hotspot and the Bluetooth link back down.
          */
-        private val release: () -> Unit = {}
+        private val release: () -> Unit = {},
+        /** The profile this dash turned out to need, when it answered as something else than the QR says. */
+        val motorcycle: MotorcycleProfile? = null
     ) : TBoxLink {
         override val network: Network? = null
         // "hotspot" was a claim this link is in no position to make: the scan behind it accepts
@@ -307,3 +310,7 @@ sealed interface TBoxLink {
         override fun matchesResolvedNetwork(resolvedNetwork: Network?): Boolean = true
     }
 }
+
+/** What the session on this link runs as: [requested], unless the dash answered as another family. */
+internal fun TBoxLink.motorcycleFor(requested: MotorcycleProfile): MotorcycleProfile =
+    (this as? TBoxLink.PhoneHotspot)?.motorcycle ?: requested

@@ -58,6 +58,10 @@ internal class EcBtpNetLink(
     context: Context,
     private val log: (String) -> Unit,
     private val hotspot: PhoneHostedNetwork,
+    /** Listens beside this link's own scan once that has been quiet for a while; null when nobody will use it. */
+    private val search: DashBluetoothSearch? = null,
+    /** The one device to ask, found by [search]. Set, there is no scan at all. */
+    private val candidate: BluetoothDevice? = null,
     private val now: () -> Date = { Date() },
     private val zone: () -> TimeZone = { TimeZone.getDefault() }
 ) {
@@ -151,6 +155,10 @@ internal class EcBtpNetLink(
      * fallback spent 94s sweeping a network the dash had left).
      */
     class DashAnsweredFailure(cause: Throwable) : IllegalStateException(cause.message, cause)
+
+    /** The device is a dash, but one that is set up the way [EyLinkBleLink] does it. */
+    class EyLinkDashFound(val device: BluetoothDevice) :
+        IllegalStateException("This dashboard is set up over Bluetooth with EyLink, not EasyConn.")
 
     /**
      * Drives the exchange. Written as a sequence rather than a callback web on purpose: every step
@@ -424,6 +432,7 @@ internal class EcBtpNetLink(
         if (!ThinkerRideGate.hasBlePermissions(appContext)) {
             return Result.failure(IllegalStateException(missingPermissionMessage()))
         }
+        if (candidate != null) return ask(candidate)
         val scanner = adapter.bluetoothLeScanner
             ?: return Result.failure(IllegalStateException("Bluetooth LE scanning is unavailable on this phone."))
 
@@ -434,6 +443,7 @@ internal class EcBtpNetLink(
                     ?: "the dashboard (${result.device.address})"
                 log("Found a dashboard advertising the EasyConn setup service: $name.")
                 stopScan(scanner, this)
+                search?.stop()
                 openGatt(result.device, name)
             }
 
@@ -459,7 +469,7 @@ internal class EcBtpNetLink(
                 stopScan(scanner, scanCallback)
                 completeReady(
                     Result.failure(
-                        IllegalStateException(
+                        DashNotHeardException(
                             "No dashboard answered over Bluetooth. Switch the dash to its " +
                                 "phone-pairing screen, keep the phone next to it, and try again."
                         )
@@ -467,10 +477,33 @@ internal class EcBtpNetLink(
                 )
             }
         }
+        if (search != null) schedule(DashBluetoothSearch.QUIET_BEFORE_SEARCH_MS) { if (gatt == null) search.start() }
 
-        val outcome = ready.await()
+        val outcome = try {
+            ready.await()
+        } catch (cancellation: CancellationException) {
+            // close() stops the timer and the GATT but cannot reach the scan: it is only
+            // registered here, against this callback.
+            stopScan(scanner, scanCallback)
+            throw cancellation
+        } finally {
+            search?.stop()
+        }
         if (outcome.isFailure) stopScan(scanner, scanCallback)
         return outcome
+    }
+
+    /** Connects to a device that may not be a dash at all; nothing is written before its services say so. */
+    private suspend fun ask(device: BluetoothDevice): Result<String> {
+        // Somebody else's headphones are not named: this log is sent to support.
+        val name = runCatching { device.name }.getOrNull()?.takeIf(DashBluetoothSearch::looksLikeDash)
+            ?: "a Bluetooth device nearby"
+        log("Asking $name whether it is the dashboard.")
+        schedule(CANDIDATE_TIMEOUT_MS) {
+            completeReady(Result.failure(IllegalStateException("$name did not accept a Bluetooth connection.")))
+        }
+        openGatt(device, name)
+        return ready.await().onFailure { log("$name is not usable: ${it.message}") }
     }
 
     private fun openGatt(device: BluetoothDevice, name: String) {
@@ -511,6 +544,17 @@ internal class EcBtpNetLink(
                     runCatching { connected.getService(uuid) }.getOrNull()
                 }
                 if (service == null) {
+                    // Which services the dash does have is what decides the next build, so it is
+                    // written down rather than folded into "not an EasyConn dashboard".
+                    log(
+                        "$name exposes GATT services: " +
+                            runCatching { connected.services.joinToString { it.uuid.toString() } }
+                                .getOrNull().orEmpty().ifEmpty { "none" } + "."
+                    )
+                    if (EyLinkBleLink.isOfferedBy(connected)) {
+                        completeReady(Result.failure(EyLinkDashFound(device)))
+                        return
+                    }
                     val variant = UNSUPPORTED_SERVICE_UUIDS.any { uuid ->
                         runCatching { connected.getService(uuid) }.getOrNull() != null
                     }
@@ -844,6 +888,9 @@ internal class EcBtpNetLink(
         val CCC_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         const val SCAN_TIMEOUT_MS = 20_000L
+
+        /** A device that is really there connects and lists its services well within this. */
+        const val CANDIDATE_TIMEOUT_MS = 6_000L
 
         /** The whole conversation, from client info to the dash asking for a network. */
         const val EXCHANGE_TIMEOUT_MS = 45_000L

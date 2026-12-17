@@ -34,15 +34,16 @@ class LocalTBoxSessionEstablisher(private val context: Context) : TBoxSessionEst
         val connected = TBoxLinkResolver.connect(context, networkConnector, profile)
         val link = connected.getOrElse { onNetworkError(it); return false }
         onNetworkConnected()
+        val motorcycle = link.motorcycleFor(profile)
         transport.configureProtocolProfile(
             TBoxModelProfile.resolve(
-                profile.modelId,
+                motorcycle.modelId,
                 null,
-                ProfileOverride.byKey(profile.profileOverrideKey)
+                ProfileOverride.byKey(motorcycle.profileOverrideKey)
             ),
-            profile
+            motorcycle
         )
-        val discovered = transport.discover(link, profile.modelId)
+        val discovered = transport.discover(link, motorcycle.modelId)
         val host = discovered.getOrElse {
             transport.stop()
             link.disconnect()
@@ -51,9 +52,9 @@ class LocalTBoxSessionEstablisher(private val context: Context) : TBoxSessionEst
             onDiscoveryError(it)
             return false
         }
-        capabilityStore.recordDiscovery(profile, host)
+        capabilityStore.recordDiscovery(motorcycle, host)
         TBoxSessionRegistry.install(
-            TBoxSessionHandle(transport, host, networkConnector, profile, link)
+            TBoxSessionHandle(transport, host, networkConnector, motorcycle, link)
         )
         return true
     }

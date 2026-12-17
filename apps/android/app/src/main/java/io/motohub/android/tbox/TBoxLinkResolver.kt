@@ -4,9 +4,11 @@
 package io.motohub.android.tbox
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.wifi.p2p.WifiP2pManager
+import android.os.SystemClock
 import io.motohub.android.data.MotorcycleProfileStore
 import io.motohub.android.session.MotorcycleProfile
 import io.motohub.android.session.ProjectionEventLog
@@ -16,6 +18,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -46,7 +49,8 @@ object TBoxLinkResolver {
         context: Context,
         networkConnector: TBoxNetworkConnector,
         profile: MotorcycleProfile,
-        formedGroup: FormedP2pGroup? = null
+        formedGroup: FormedP2pGroup? = null,
+        recovering: Boolean = false
     ): Result<TBoxLink> =
         if (profile.connectionMode == TBoxConnectionMode.MYSPIN) {
             mySpinLink(context, networkConnector, profile)
@@ -55,7 +59,7 @@ object TBoxLinkResolver {
         ) {
             eyLinkBluetoothLink(context, profile)
         } else if (profile.connectionMode == TBoxConnectionMode.BLE_PROVISIONED) {
-            bluetoothProvisionedLink(context).recoverUnlessCancelled { bluetoothFailure ->
+            searchedBluetoothLink(context, profile, recovering).recoverUnlessCancelled { bluetoothFailure ->
                 // No dash answered the scan. The mirror of the PHONE_HOTSPOT fallback below, and it
                 // exists for the same reason: a Carbit code that names no network reaches both the
                 // dashes that hand their credentials over on Bluetooth and the dashes that print an
@@ -172,7 +176,7 @@ object TBoxLinkResolver {
             return if (profile.connectionMode == TBoxConnectionMode.MYSPIN) {
                 mySpinLink(context, networkConnector, profile, credentialsWaitMillis = awaitNetworkMillis)
             } else {
-                connect(context, networkConnector, profile)
+                connect(context, networkConnector, profile, recovering = true)
             }.getOrThrow()
         }
         if (usesWifiDirect(profile)) {
@@ -326,18 +330,99 @@ object TBoxLinkResolver {
         }
     }.getOrNull()
 
+    /**
+     * [bluetoothProvisionedLink], and when its scan heard no dash at all, the other Bluetooth devices
+     * around, one at a time: see [DashBluetoothSearch]. A dash found that way is asked first from then on.
+     */
+    private suspend fun searchedBluetoothLink(
+        context: Context,
+        profile: MotorcycleProfile,
+        recovering: Boolean
+    ): Result<TBoxLink> {
+        val found = FoundDashes.recall(context, profile.id)
+        val connectedBefore = TBoxCapabilityStore(context).load(profile) != null
+        if (!DashBluetoothSearch.appliesTo(connectedBefore, foundBySearch = found != null)) {
+            return bluetoothProvisionedLink(context)
+        }
+        val search = DashBluetoothSearch(context, profile.ssid) { ProjectionEventLog.record("PAIRING", it) }
+
+        /** Null when there is nothing for this motorcycle on [device]. */
+        suspend fun ask(device: BluetoothDevice): Result<TBoxLink>? {
+            val asked = bluetoothProvisionedLink(context, candidate = device)
+            return when (val refusal = asked.exceptionOrNull()) {
+                null -> asked.also { FoundDashes.remember(context, profile.id, device) }
+                is CancellationException -> throw refusal
+                is EcBtpNetLink.DashAnsweredFailure -> asked
+                is EcBtpNetLink.EyLinkDashFound -> eyLinkIfOwn(context, profile, device, search, recovering)
+                else -> null
+            }
+        }
+
+        if (found != null) {
+            if (recovering) {
+                TBoxSessionRegistry.releaseRetainedLink()
+                delay(RECONNECT_PAUSE_MILLIS)
+            }
+            ask(found)?.let { return it }
+        }
+        val scanned = bluetoothProvisionedLink(context, search = search)
+        val failure = scanned.exceptionOrNull() ?: return scanned
+        val hosting = hostsNetwork(context)
+        if (failure is EcBtpNetLink.EyLinkDashFound && !hosting) {
+            return eyLinkIfOwn(context, profile, failure.device, search, recovering) ?: scanned
+        }
+        if (!DashBluetoothSearch.asksNearby(failure, hosting)) return scanned
+
+        val deadline = SystemClock.elapsedRealtime() + CANDIDATES_BUDGET_MILLIS
+        for (device in search.candidates(ownDashOnly = recovering)) {
+            if (SystemClock.elapsedRealtime() >= deadline) break
+            if (device.address != found?.address) ask(device)?.let { return it }
+        }
+        return scanned
+    }
+
+    /** For this session only: the saved motorcycle keeps what its QR said. Null when it must not switch. */
+    private suspend fun eyLinkIfOwn(
+        context: Context,
+        profile: MotorcycleProfile,
+        dash: BluetoothDevice,
+        search: DashBluetoothSearch,
+        recovering: Boolean
+    ): Result<TBoxLink>? {
+        if (!DashBluetoothSearch.switchesToEyLink(search.isOwn(dash), recovering)) return null
+        ProjectionEventLog.record("PAIRING", "This dashboard answers as EyLink although its code is an EasyConn one; switching to it.")
+        FoundDashes.remember(context, profile.id, dash)
+        // A profile pinned by hand would win over the family the dash has just shown.
+        return eyLinkBluetoothLink(
+            context,
+            profile.copy(modelId = EyLinkProtocol.PROVISIONING_MODEL_ID, profileOverrideKey = null)
+        ).recoverUnlessCancelled { failure ->
+            // The network just hosted for it can still be visible; nobody must sweep it for an EasyConn dash.
+            throw EcBtpNetLink.DashAnsweredFailure(failure)
+        }
+    }
+
+    private fun hostsNetwork(context: Context): Boolean =
+        TBoxHotspotScan.tetheringSubnets(
+            TBoxHotspotScan.snapshotInterfaces(),
+            addressesTheNetworkStackIsUsing(context)
+        ).isNotEmpty()
+
     /** The EyLink counterpart of [bluetoothProvisionedLink]; see [EyLinkBleLink]. */
     private suspend fun eyLinkBluetoothLink(context: Context, profile: MotorcycleProfile): Result<TBoxLink> {
         // As in [bluetoothProvisionedLink]: what a recovery still holds keeps the dash from advertising.
         TBoxSessionRegistry.releaseRetainedLink()
+        val known = FoundDashes.recall(context, profile.id)
+        // Not scanned for, so the link that just closed is followed at once, which Android refuses for a moment.
+        if (known != null) delay(RECONNECT_PAUSE_MILLIS)
         val link = EyLinkBleLink(context) { message -> ProjectionEventLog.record("EYLINK", message) }
-        return link.provision(profile.ssid).map { provisioned ->
+        return link.provision(profile.ssid, known = known).map { provisioned ->
             ProjectionEventLog.record(
                 "NETWORK",
                 "${provisioned.dashName} is on the network this phone is hosting " +
                     "(${provisioned.subnet.interfaceName}), at ${provisioned.dashIp.hostAddress}."
             )
-            TBoxLink.PhoneHotspot(provisioned.subnet, provisioned.dashIp, link::close)
+            TBoxLink.PhoneHotspot(provisioned.subnet, provisioned.dashIp, link::close, motorcycle = profile)
         }
     }
 
@@ -352,7 +437,9 @@ object TBoxLinkResolver {
      */
     private suspend fun bluetoothProvisionedLink(
         context: Context,
-        scanTimeoutMillis: Long = EcBtpNetLink.SCAN_TIMEOUT_MS
+        scanTimeoutMillis: Long = EcBtpNetLink.SCAN_TIMEOUT_MS,
+        search: DashBluetoothSearch? = null,
+        candidate: BluetoothDevice? = null
     ): Result<TBoxLink> {
         // A hotspot a recovery still holds makes Android refuse this one ("this app already has
         // one"), and its Bluetooth link keeps the dash from advertising.
@@ -360,7 +447,13 @@ object TBoxLinkResolver {
         val hotspot = PreferredHostedNetwork(context) { message ->
             ProjectionEventLog.record("NETWORK", message)
         }
-        val link = EcBtpNetLink(context, { message -> ProjectionEventLog.record("PAIRING", message) }, hotspot)
+        val link = EcBtpNetLink(
+            context,
+            { message -> ProjectionEventLog.record("PAIRING", message) },
+            hotspot,
+            search = search,
+            candidate = candidate
+        )
         val provisioned = try {
             link.provision(scanTimeoutMillis)
         } catch (cancellation: CancellationException) {
@@ -402,6 +495,11 @@ object TBoxLinkResolver {
      * without making everyone else wait out a full scan for a message they already know.
      */
     private const val FALLBACK_SCAN_MILLIS = 6_000L
+
+    /** No further device is asked after this; the one in progress still finishes. */
+    private const val CANDIDATES_BUDGET_MILLIS = 18_000L
+
+    private const val RECONNECT_PAUSE_MILLIS = 1_000L
 
     private const val WIFI_DIRECT_NAME_TIMEOUT_MS = 5_000L
 
