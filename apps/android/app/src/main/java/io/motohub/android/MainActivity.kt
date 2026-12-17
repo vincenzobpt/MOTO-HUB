@@ -238,6 +238,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val bluetoothRequest = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        ProjectionEventLog.record("PAIRING", "Request to turn Bluetooth on: accepted=${result.resultCode == RESULT_OK}.")
+        // Refused too: the connect then stops with the message that names Bluetooth.
+        connectWhenAndroidAccepts("after the Bluetooth request")
+    }
+
+    /**
+     * [connectWhenAndroidAccepts] with the rider there to answer: a motorcycle set up over Bluetooth
+     * with the phone's Bluetooth off gets Android's "turn on" question first. Eighteen riders stopped
+     * at "Bluetooth is off" in December 2026. Auto-connect never asks.
+     */
+    private fun connectByHand(reason: String) {
+        // From the background Android drops the question without an answer, and the connect with it.
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
+            ThinkerRideGate.bluetoothOffFor(this, viewModel.uiState.value.session.motorcycle)
+        ) {
+            ProjectionEventLog.record("PAIRING", "Connect ($reason): Bluetooth is off, asking the rider to turn it on.")
+            val asked = runCatching {
+                bluetoothRequest.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }.isSuccess
+            if (asked) return
+        }
+        connectWhenAndroidAccepts(reason)
+    }
+
     private fun processImportance(): Int {
         val state = ActivityManager.RunningAppProcessInfo()
         ActivityManager.getMyMemoryState(state)
@@ -835,7 +862,7 @@ class MainActivity : ComponentActivity() {
                         "Wi-Fi permission results: ${grants.entries.joinToString { "${it.key.substringAfterLast('.')}=${it.value}" }}."
                     )
                     if (grants.values.all { it }) {
-                        connectWhenAndroidAccepts("after the Wi-Fi permission grant")
+                        connectByHand("after the Wi-Fi permission grant")
                     } else {
                         viewModel.onNearbyWifiPermissionDenied()
                     }
@@ -852,7 +879,7 @@ class MainActivity : ComponentActivity() {
                                 PackageManager.PERMISSION_GRANTED
                         }
                     ) {
-                        connectWhenAndroidAccepts("Connect button")
+                        connectByHand("Connect button")
                     } else {
                         wifiPermissionLauncher.launch(permissions)
                     }
@@ -1626,7 +1653,7 @@ class MainActivity : ComponentActivity() {
                                 delay(OFFICIAL_APP_CLOSE_RETRY_DELAY_MS)
                                 // The rider was sent to another app's settings to force-stop it,
                                 // so this retry often lands with MOTO-HUB still in the background.
-                                connectWhenAndroidAccepts("companion-app conflict retry")
+                                connectByHand("companion-app conflict retry")
                             }
                         },
                         onOpenCompanionAppSettings = {
@@ -1972,7 +1999,7 @@ class MainActivity : ComponentActivity() {
                         onChoose = { override ->
                             // The question held a connect back; answering it is the rider's go-ahead.
                             if (viewModel.answerKoveModel(override)) {
-                                connectWhenAndroidAccepts("KOVE model chosen")
+                                connectByHand("KOVE model chosen")
                             }
                         },
                         onDismiss = viewModel::dismissKoveModelQuestion

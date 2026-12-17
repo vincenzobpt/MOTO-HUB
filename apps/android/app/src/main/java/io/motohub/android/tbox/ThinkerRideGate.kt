@@ -82,6 +82,15 @@ internal object ThinkerRideGate {
         }.getOrDefault(false)
     }
 
+    /**
+     * Whether [profile] cannot connect only because the phone's Bluetooth is off, so a Connect the
+     * rider tapped can ask to turn it on. False without the grants: Android's request needs them too.
+     */
+    fun bluetoothOffFor(context: Context, profile: MotorcycleProfile?): Boolean =
+        requiresBle(profile) && hasBlePermissions(context) && runCatching {
+            context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == false
+        }.getOrDefault(false)
+
     fun missingPermissionMessage(appName: String): String =
         "$appName does not have the $PERMISSION_MARKER, which this dashboard needs for " +
             "pairing. Allow it in $appName's app info, then tap Connect again."

@@ -1233,8 +1233,15 @@ class TBoxNetworkConnector(context: Context) {
                 releaseCallback(networkCallback)
             }
         }
+        val ssidOnAir = ssidAsBroadcast(profile.ssid, visibleSsids())
+        if (ssidOnAir != profile.ssid) {
+            ProjectionEventLog.record(
+                "NETWORK",
+                "${profile.ssid} is on the air as $ssidOnAir; asking Android for that spelling, which it matches exactly."
+            )
+        }
         val specifier = WifiNetworkSpecifier.Builder()
-            .setSsid(profile.ssid)
+            .setSsid(ssidOnAir)
             .apply {
                 if (profile.password.isNotBlank()) setWpa2Passphrase(profile.password)
             }
@@ -2064,6 +2071,14 @@ internal fun bandName(frequencyMhz: Int): String = when (frequencyMhz) {
     in 5925..7125 -> "6GHz"
     else -> "an unknown band"
 }
+
+/**
+ * [saved] with the capitals the dash broadcasts. Every check in this app ignores case, but Android's
+ * specifier does not: a name typed as `ml084329` for `ML084329` was "in range" and never joined
+ * (WB-55, 2026-11-29). Unchanged when the scan has the exact name, or no such name at all.
+ */
+internal fun ssidAsBroadcast(saved: String, visible: List<String>): String =
+    if (saved in visible) saved else visible.firstOrNull { it.equals(saved, ignoreCase = true) } ?: saved
 
 internal fun isUsableTBoxIpv4Address(address: InetAddress): Boolean =
     address is Inet4Address &&

@@ -48,9 +48,12 @@ import io.motohub.android.tbox.TBoxLadderState
 import io.motohub.android.tbox.TBoxWireLadder
 import io.motohub.android.tbox.WifiGate
 import io.motohub.android.tbox.CompanionAppRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +107,11 @@ data class HubUiState(
      */
     val koveModelQuestionFor: MotorcycleProfile? = null
 )
+
+/** The stop a closed [HubViewModel] left running; the next one's connect waits for it. */
+@Volatile
+private var closingSession: Job? = null
+private const val CLOSING_SESSION_WAIT_MS = 10_000L
 
 class HubViewModel(application: Application) : AndroidViewModel(application) {
     private val profileStore = MotorcycleProfileStore(application)
@@ -670,6 +678,8 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             var establishedLink: io.motohub.android.tbox.TBoxLink? = null
             var sessionInstalled = false
             try {
+                // A screen closed a moment ago may still be freeing the ports and the Bluetooth link.
+                withTimeoutOrNull(CLOSING_SESSION_WAIT_MS) { closingSession?.join() }
                 // An OEM companion app can keep its EasyConn/PXC service alive after logout and
                 // while it is only in the recent-apps list. Android 14+ offers no way to close
                 // another app's process, so this is recorded as a risk factor only; the error
@@ -1114,8 +1124,21 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         ProjectionEventLog.debug("STATE", "HubViewModel cleared.")
-        if (!isNativeStreamActive()) {
+        // A claim counts too: whoever holds the session still needs its transport, and stops it itself.
+        if (!isNativeStreamActive() && TBoxSessionRegistry.activeConsumers().isEmpty()) {
             TBoxSessionRegistry.clear()
+            // The transport is this ViewModel's own, and nobody stops it later: a KOVE left connected
+            // with nothing playing kept ports 17818, 15456 and 15457 bound for two hours, and every
+            // Connect from the next ViewModel failed on them (6add8f46, 2026-12-16). viewModelScope
+            // is already cancelled here; the join lets a connect in flight finish building what
+            // stop() has to close.
+            val pendingConnect = connectJob
+            closingSession = CoroutineScope(Dispatchers.IO).launch {
+                pendingConnect?.join()
+                runCatching { transport.stop() }.onFailure {
+                    ProjectionEventLog.warning("SESSION", "Stopping the closed screen's dashboard session failed: ${it.message}")
+                }
+            }
         }
         // Unconditional, unlike the clear above: this owner is going away either way. During a
         // native stream the session's own lease (and the bridge's, when the companion drives it)

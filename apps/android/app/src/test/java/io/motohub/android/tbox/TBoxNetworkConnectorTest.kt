@@ -14,6 +14,14 @@ import org.junit.Test
 
 class TBoxNetworkConnectorTest {
     @Test
+    fun asksAndroidForTheNameTheDashBroadcasts() {
+        assertEquals("ML084329", ssidAsBroadcast("ml084329", listOf("Home", "ML084329")))
+        assertEquals("ml084329", ssidAsBroadcast("ml084329", listOf("ML084329", "ml084329")))
+        assertEquals("ml084329", ssidAsBroadcast("ml084329", listOf("Home")))
+        assertEquals("ml084329", ssidAsBroadcast("ml084329", emptyList()))
+    }
+
+    @Test
     fun acceptsUsableIpv4AddressesAcrossTBoxDhcpSubnets() {
         assertTrue(isUsableTBoxIpv4Address(InetAddress.getByName("192.168.0.23")))
         assertTrue(isUsableTBoxIpv4Address(InetAddress.getByName("192.168.43.91")))
