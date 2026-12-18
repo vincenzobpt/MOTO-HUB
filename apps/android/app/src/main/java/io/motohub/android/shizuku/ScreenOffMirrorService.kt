@@ -405,7 +405,7 @@ class ScreenOffMirrorService() : IScreenOffMirror.Stub() {
             }
 
             /** ActivityThread.getSystemContext(), with a bare ActivityThread made first when the process has none. */
-            @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "BlockedPrivateApi")
+            @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "BlockedPrivateApi", "SoonBlockedPrivateApi")
             private fun systemContext(): Context {
                 val clazz = Class.forName("android.app.ActivityThread")
                 if (Looper.getMainLooper() == null) Looper.prepareMainLooper()
