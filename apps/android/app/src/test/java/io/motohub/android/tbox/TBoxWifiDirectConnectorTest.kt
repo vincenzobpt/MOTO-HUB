@@ -173,6 +173,15 @@ class TBoxWifiDirectConnectorTest {
     }
 
     @Test
+    fun `a scan the phone refused is asked again, a silent dash is not`() {
+        // SRT 900 SX on Android 16: with the app in the background discoverPeers() was refused in
+        // 8 ms, and the join gave up at once saying the dash did not answer.
+        assertTrue(TBoxWifiDirectConnector.retriesRefusedScan(scanRefused = true, hasPin = false))
+        assertFalse(TBoxWifiDirectConnector.retriesRefusedScan(scanRefused = false, hasPin = false))
+        assertFalse(TBoxWifiDirectConnector.retriesRefusedScan(scanRefused = true, hasPin = true))
+    }
+
+    @Test
     fun `a foreground service is not a window on screen`() {
         // The regression this whole change exists for. TBoxNetworkConnector's specifier gate
         // accepts IMPORTANCE_FOREGROUND_SERVICE, so reusing that threshold here would have

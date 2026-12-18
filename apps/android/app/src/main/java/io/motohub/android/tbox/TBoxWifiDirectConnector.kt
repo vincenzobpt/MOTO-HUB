@@ -392,7 +392,7 @@ class TBoxWifiDirectConnector(
                 outcome.complete(
                     Result.failure(
                         IllegalStateException(
-                            "Wi-Fi Direct connect() failed: ${reasonName(reason)}. $diagnosis$hint"
+                            "Wi-Fi Direct join failed: ${reasonName(reason)}. $diagnosis$hint"
                         )
                     )
                 )
@@ -564,9 +564,11 @@ class TBoxWifiDirectConnector(
         }
         if (!awaitAction { listener -> manager.discoverPeers(channel, listener) }) {
             footprint.discoveryRefused = true
-            log("Wi-Fi Direct peer discovery could not start; joining by credentials instead.")
+            footprint.lastScanRefused = true
+            log("Wi-Fi Direct peer discovery could not start.")
             return null
         }
+        footprint.lastScanRefused = false
         footprint.discoveryStarted = true
         val deadline = System.nanoTime() + PEER_DISCOVERY_TIMEOUT_MS * 1_000_000
         while (System.nanoTime() < deadline && !outcome.isCompleted) {
@@ -630,6 +632,12 @@ class TBoxWifiDirectConnector(
                 // the one form that carries an address the framework currently knows, and on a
                 // stack that empties its list when discovery stops it is the only one left.
                 if (peer == null) {
+                    // A scan the phone refused to start says nothing about the dash: report a refused
+                    // round, so [join] waits for the app's window or settles, as it does for a refused
+                    // connect().
+                    if (retriesRefusedScan(footprint.lastScanRefused, hasPin = wpsPin != null)) {
+                        return WifiP2pManager.ERROR
+                    }
                     outcome.complete(
                         Result.failure(
                             IllegalStateException(
@@ -1178,6 +1186,9 @@ class TBoxWifiDirectConnector(
          */
         var discoveryRefused = false
 
+        /** The most recent `discoverPeers()` was rejected; unlike [discoveryRefused], a later scan clears it. */
+        var lastScanRefused = false
+
         /** `connect()` was called at all, accepted or not, so an invitation may be outstanding. */
         var connectIssued = false
 
@@ -1377,6 +1388,13 @@ class TBoxWifiDirectConnector(
             settleMillis: Long = WEDGE_SETTLE_MS,
             roundCostMillis: Long = WEDGE_ROUND_COST_MS
         ): Boolean = elapsedMillis + settleMillis + roundCostMillis <= budgetMillis
+
+        /**
+         * Whether a round that found no peer is the phone's refusal, worth another round, rather than
+         * a silent dash. Never with a PIN: it expires long before the wait in [join] would end.
+         */
+        internal fun retriesRefusedScan(scanRefused: Boolean, hasPin: Boolean): Boolean =
+            scanRefused && !hasPin
 
         /** Wi-Fi Direct group names always start with "DIRECT-" (Android convention). */
         fun isWifiDirectSsid(ssid: String): Boolean =

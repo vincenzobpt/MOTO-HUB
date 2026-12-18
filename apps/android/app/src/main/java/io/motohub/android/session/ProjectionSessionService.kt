@@ -560,10 +560,11 @@ class ProjectionSessionService : Service() {
         runCatching { getSystemService(NotificationManager::class.java).notify(SHIZUKU_NOTIFICATION_ID, notification) }
     }
 
-    private fun fail(message: String) {
+    /** [shown] is what the rider reads; [message] is the log line, kept free of per-dash detail: the collector groups by it. */
+    private fun fail(message: String, shown: String = message) {
         if (stopping) return
         ProjectionEventLog.error("MIRROR", message)
-        ProjectionRuntime.publish(ProjectionRuntimeState.Failed(message))
+        ProjectionRuntime.publish(ProjectionRuntimeState.Failed(shown))
         stopSession(stopProjection = true, reason = message)
     }
 
@@ -611,6 +612,7 @@ class ProjectionSessionService : Service() {
         recoveryJob = serviceScope.launch {
             val deadline = SystemClock.elapsedRealtime() + RECOVERY_GIVE_UP_MILLIS
             var attempt = 0
+            var lastFailure: String? = null
             while (!stopping && SystemClock.elapsedRealtime() < deadline) {
                 attempt++
                 try {
@@ -627,15 +629,15 @@ class ProjectionSessionService : Service() {
                         "WATCHDOG",
                         "Mirroring recovery attempt $attempt failed: ${failure.message}"
                     )
+                    lastFailure = failure.message
                     delay(RECOVERY_RETRY_MILLIS)
                 }
             }
             recoveryRequested.set(false)
             if (!stopping) {
-                fail(
-                    "Mirroring recovery timed out after " +
-                        "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempt attempt(s))."
-                )
+                val message = "Mirroring recovery timed out after " +
+                    "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempt attempt(s))."
+                fail(message, shown = message + lastFailure?.let { " Last attempt: $it" }.orEmpty())
             }
         }
     }

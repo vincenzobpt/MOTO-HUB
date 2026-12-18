@@ -1262,6 +1262,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         recoveryJob = serviceScope.launch {
             val deadline = SystemClock.elapsedRealtime() + RECOVERY_GIVE_UP_MILLIS
             var attempt = 0
+            var lastFailure: String? = null
             while (!stopping && SystemClock.elapsedRealtime() < deadline) {
                 attempt++
                 try {
@@ -1280,6 +1281,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
                         "WATCHDOG",
                         "Android Auto recovery attempt $attempt failed: ${failure.message}"
                     )
+                    lastFailure = failure.message
                     // The wire ladder must not read this session as a verdict on the video
                     // format: the dashboard kept being handed frames while the stream behind
                     // them was down. A recovery that succeeds first try is a hiccup and is
@@ -1295,10 +1297,9 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
                 ProjectionSourceHealth.noteTrouble(
                     "Android Auto auto-recovery timed out after $attempt attempt(s)"
                 )
-                fail(
-                    "Android Auto auto-recovery timed out after " +
-                        "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempt attempt(s))."
-                )
+                val message = "Android Auto auto-recovery timed out after " +
+                    "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempt attempt(s))."
+                fail(message, shown = message + lastFailure?.let { " Last attempt: $it" }.orEmpty())
             }
         }
     }
@@ -1436,11 +1437,12 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         }
     }
 
-    private fun fail(message: String) {
+    /** [shown] is what the rider reads; [message] is the log line, kept free of per-dash detail: the collector groups by it. */
+    private fun fail(message: String, shown: String = message) {
         if (stopping) return
         ProjectionEventLog.error("ANDROID AUTO", message)
-        AndroidAutoRuntime.publish(AndroidAutoRuntimeState.Failed(message))
-        ProjectionRuntime.publish(ProjectionRuntimeState.Failed(message))
+        AndroidAutoRuntime.publish(AndroidAutoRuntimeState.Failed(shown))
+        ProjectionRuntime.publish(ProjectionRuntimeState.Failed(shown))
         stopSession(message)
     }
 
