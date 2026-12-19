@@ -2050,4 +2050,6 @@
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">화면 켬: 평소처럼 Android가 화면 공유를 요청합니다.</string>
     <string name="legacy_screen_off_5dd9bfdb">화면 끔</string>
     <string name="legacy_screen_on_7ee5fdf3">화면 켬</string>
+    <!-- Source: tbox/ThinkerRideTransport.kt (KOVE: shown while the bike has not opened the picture) -->
+    <string name="legacy_if_the_bike_s_screen_stays_empty_press_and_hold__6bd678d8">오토바이 화면이 계속 비어 있으면 오토바이의 UP 버튼을 길게 누르세요.</string>
 </resources>

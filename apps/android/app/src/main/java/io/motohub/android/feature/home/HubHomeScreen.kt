@@ -837,16 +837,22 @@ private fun ConnectingContent(
         val transportNotice by TBoxTransportNotice.latest.collectAsStateWithLifecycle()
         transportNotice?.let { notice ->
             Spacer(Modifier.height(14.dp))
-            MotoHubNotice(
-                label = motoHubText("ON THE DASH"),
-                tone = NoticeTone.ACTION,
-                modifier = Modifier.fillMaxWidth(),
-                body = notice
-            )
+            DashStepNotice(notice)
         }
         Spacer(Modifier.height(18.dp))
         SecondaryAction("Cancel", onCancel, Modifier.fillMaxWidth(0.55f))
     }
+}
+
+/** What the rider has to do on the motorcycle itself, from [TBoxTransportNotice]. */
+@Composable
+private fun DashStepNotice(notice: String) {
+    MotoHubNotice(
+        label = motoHubText("ON THE DASH"),
+        tone = NoticeTone.ACTION,
+        modifier = Modifier.fillMaxWidth(),
+        body = motoHubText(notice)
+    )
 }
 
 @Composable
@@ -1024,6 +1030,9 @@ private fun ActiveSessionContent(
         ?.takeIf { androidAutoActive && !ready }
         ?.let(AndroidAutoSelfModeHelp::riderStepOf)
 
+    // KOVE: the dash may be waiting for the rider to hold UP before it opens the picture.
+    val transportNotice by TBoxTransportNotice.latest.collectAsStateWithLifecycle()
+
     // The hero's status line is picked from this fixed list and nothing else. It is a caption
     // slot inside a card whose height the layout was designed around, so only strings this file
     // wrote itself are allowed in it - a runtime string of unknown length goes to a
@@ -1047,6 +1056,8 @@ private fun ActiveSessionContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ActiveSessionHero(ready, modeName, heroStatus, modeColor, actionRequired = riderStep != null)
+        // Beside Android Auto's own step, never instead of it: one is on the bike, one on the phone.
+        if (!ready) transportNotice?.let { DashStepNotice(it) }
         if (riderStep != null) {
             RiderStepNotice(riderStep, modeColor, onOpenAndroidAutoHelp)
         } else if (narration != null) {

@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -167,7 +168,9 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
             val drained = active.ble.awaitWritesDrained(MIRROR_START_DRAIN_TIMEOUT_MS)
             ProjectionEventLog.record(
                 "THINKERRIDE",
-                if (drained) {
+                if (active.ble.isLinkDown()) {
+                    "Mirror-start did not leave the phone: the Bluetooth link is gone."
+                } else if (drained) {
                     "Mirror-start left the phone over Bluetooth; waiting for the dash video " +
                         "connection (stream ${area.width}x${area.height})."
                 } else {
@@ -176,6 +179,12 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                         "(stream ${area.width}x${area.height})."
                 }
             )
+            // The dash never got the request, so there is nothing to wait for: fail now and let the
+            // next attempt pair again. A link lost later is left to the wait below, since the
+            // dash may still open the video for a mirror-start it did receive.
+            if (active.ble.isLinkDown() && !active.hasLiveVideo()) {
+                error("The Bluetooth link to the dashboard was lost. Keep Bluetooth on and connect again.")
+            }
             // A mirror-start sent without a confirmation is a shot in the dark: in the field every
             // session that fired one went on to wait out the full video timeout, while every
             // session whose confirmation had landed got its video channel within 9s (KOVE 800X
@@ -199,19 +208,28 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                     )
                     active.ble.sendMirrorStatus(true)
                 }
-                // A dash that is going to answer by itself has always done so within 25.3s.
-                // Past that the wait is on the rider, and a log that only ever says "waiting"
-                // cannot tell the two apart - which is how a rider spent three days retrying a
-                // dash that was working exactly as designed (case 32e132d0, 2026-08-24).
+                // On some of these dashes only the rider can start projection, by holding UP on
+                // the bike; a wait that never says so reads as a hung app (cases 32e132d0 and
+                // 476c7168).
                 val notice = launch {
                     delay(VIDEO_WAIT_NOTICE_MS)
                     if (active.hasLiveVideo()) return@launch
-                    val message = "The dashboard has not opened the video connection " +
-                        "${VIDEO_WAIT_NOTICE_MS / 1000}s after mirror-start. On these dashboards " +
-                        "the rider starts projection FROM THE DASH by long-pressing UP; still " +
-                        "listening on port ${ThinkerRideProtocol.VIDEO_PORT} until the timeout."
-                    ProjectionEventLog.record("THINKERRIDE", message)
-                    mutableEvents.tryEmit(TBoxEvent.Warning(message))
+                    ProjectionEventLog.record(
+                        "THINKERRIDE",
+                        "The dashboard has not opened the video connection " +
+                            "${VIDEO_WAIT_NOTICE_MS / 1000}s after mirror-start; telling the rider " +
+                            "to long-press UP on the dash. Still listening on port " +
+                            "${ThinkerRideProtocol.VIDEO_PORT} until the timeout."
+                    )
+                    // The event still reaches a companion app over IPC; this phone's own screen
+                    // reads the notice, which the scope below clears however the wait ends.
+                    mutableEvents.tryEmit(TBoxEvent.Warning(HOLD_UP_MESSAGE))
+                    TBoxTransportNotice.publish(HOLD_UP_MESSAGE)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        TBoxTransportNotice.clear()
+                    }
                 }
                 // Polled, not awaited once: a channel the dash opened early can die before
                 // mirror-start, and the newest live one is the one to stream on.
@@ -268,6 +286,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
         val active = synchronized(sessionLock) { session } ?: return null
         val healthy = !active.closed.get() &&
             !active.fatalReported.get() &&
+            !active.ble.isLinkDown() &&
             active.controlConnected.isCompleted &&
             active.link.network == link.network
         return if (healthy) active else null
@@ -753,7 +772,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
         }
     }
 
-    private companion object {
+    internal companion object {
         const val BLE_SCAN_TIMEOUT_MS = 20_000L
         const val CONTROL_CONNECT_TIMEOUT_MS = 20_000L
 
@@ -773,11 +792,15 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
         const val VIDEO_CONNECT_TIMEOUT_MS = 75_000L
 
         /**
-         * When the wait stops being "the dash is answering" and starts being "the dash is
-         * waiting for the rider", so the log says which one it is. Comfortably past the 25.3s
-         * worst case a dash that answers on its own has ever taken.
+         * When the rider is told about the UP button. A dash that answers on its own can take up
+         * to 25.3s, hence the "if" in [HOLD_UP_MESSAGE]; but waiting that long told a rider who
+         * had already pressed Stop.
          */
-        const val VIDEO_WAIT_NOTICE_MS = 30_000L
+        const val VIDEO_WAIT_NOTICE_MS = 8_000L
+
+        /** English on purpose: localized where it is drawn. */
+        const val HOLD_UP_MESSAGE =
+            "If the bike's screen stays empty, press and hold the UP button on the motorcycle."
 
         /** How often [start] looks for a live video channel while it waits for one. */
         const val LIVE_VIDEO_POLL_MS = 100L

@@ -2064,4 +2064,6 @@
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">Obrazovka zapnutá: jako vždy Android požádá o sdílení obrazovky.</string>
     <string name="legacy_screen_off_5dd9bfdb">Obrazovka vypnutá</string>
     <string name="legacy_screen_on_7ee5fdf3">Obrazovka zapnutá</string>
+    <!-- Source: tbox/ThinkerRideTransport.kt (KOVE: shown while the bike has not opened the picture) -->
+    <string name="legacy_if_the_bike_s_screen_stays_empty_press_and_hold__6bd678d8">Pokud obrazovka motorky zůstane prázdná, stiskněte a podržte na motorce tlačítko UP.</string>
 </resources>

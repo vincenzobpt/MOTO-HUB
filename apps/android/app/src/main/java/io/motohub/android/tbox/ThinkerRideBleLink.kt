@@ -87,6 +87,14 @@ internal class ThinkerRideBleLink(
     private var scanStop: ScheduledFuture<*>? = null
 
     private val closed = AtomicBoolean(false)
+
+    /**
+     * Set by the stack's disconnect callback, or by a write refused because there is no link any
+     * more: a phone whose Bluetooth was switched off and on need not deliver the callback (ticket
+     * 476C-7168-C938). [closed] only covers disconnects we asked for.
+     */
+    @Volatile
+    private var linkDown = false
     private val handshakeStarted = AtomicBoolean(false)
     private val discoveryStarted = AtomicBoolean(false)
     private val ready = CompletableDeferred<Result<String>>()
@@ -212,6 +220,9 @@ internal class ThinkerRideBleLink(
         return if (confirmedAt == 0L) Long.MAX_VALUE else SystemClock.elapsedRealtime() - confirmedAt
     }
 
+    /** True once the link is known to be gone: nothing queued on it can reach the dash. */
+    fun isLinkDown(): Boolean = linkDown
+
     /** Sends the projection start/stop pair; safe to call from any thread. */
     fun sendMirrorStatus(active: Boolean) {
         ThinkerRideProtocol.bleMirrorStatusPackets(active).forEach { enqueue(it) }
@@ -279,6 +290,7 @@ internal class ThinkerRideBleLink(
                         }
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
+                        linkDown = true
                         if (closed.get()) return
                         if (!ready.isCompleted) {
                             completeReady(
@@ -457,7 +469,7 @@ internal class ThinkerRideBleLink(
             listOf(Packet(json, json.toByteArray(StandardCharsets.UTF_8)))
         }
         synchronized(queueLock) {
-            if (closed.get()) return
+            if (closed.get() || linkDown) return
             packets.forEach { writeQueue.addLast(it) }
         }
         schedule(0) { pump() }
@@ -495,12 +507,26 @@ internal class ThinkerRideBleLink(
             failure is SecurityException -> onLinkLost(missingPermissionFailure().message.orEmpty())
             failure != null -> retryOrDrop(packet, "write threw ${failure.message}")
             submitted.getOrNull() == BluetoothStatusCodes.SUCCESS -> armWriteWatchdog(packet)
+            ThinkerRideProtocol.isLinkGone(submitted.getOrNull()) -> markLinkGone(submitted.getOrNull())
             else -> retryOrDrop(packet, "refused (code ${submitted.getOrNull()})")
         }
     }
 
     /**
-     * A refusal means the radio is busy, not that the dash said no — the packet has not been
+     * The stack says there is no link. Not reported through [onLinkLost]: the picture travels over
+     * Wi-Fi, so a session already streaming must not be ended for this. [ThinkerRideTransport]
+     * asks [isLinkDown] before it relies on the link.
+     */
+    private fun markLinkGone(code: Int?) {
+        linkDown = true
+        heartbeat?.cancel(false)
+        synchronized(queueLock) { writeQueue.clear() }
+        log("The Bluetooth link to the dash is gone (write refused, code $code); it will not be reused.")
+        finishInFlight()
+    }
+
+    /**
+     * Any other refusal means the radio is busy, not that the dash said no — the packet has not been
      * transmitted at all, so the only correct answer is to send it again.
      */
     private fun retryOrDrop(packet: Packet, reason: String) {

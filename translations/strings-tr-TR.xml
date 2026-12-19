@@ -2064,4 +2064,6 @@
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">Ekran açık: her zamanki gibi Android ekranı paylaşmak için izin ister.</string>
     <string name="legacy_screen_off_5dd9bfdb">Ekran kapalı</string>
     <string name="legacy_screen_on_7ee5fdf3">Ekran açık</string>
+    <!-- Source: tbox/ThinkerRideTransport.kt (KOVE: shown while the bike has not opened the picture) -->
+    <string name="legacy_if_the_bike_s_screen_stays_empty_press_and_hold__6bd678d8">Motosikletin ekranı boş kalırsa motosikletteki UP düğmesini basılı tutun.</string>
 </resources>

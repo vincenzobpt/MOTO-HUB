@@ -400,4 +400,17 @@ class ThinkerRideProtocolTest {
         assertEquals(8, (frames[1][1].toInt() shl 8) or frames[1][2].toInt())
         assertTrue(frames.all { it.size == 104 && it[0] == ThinkerRideProtocol.BYTE_CAT_HEAD })
     }
+
+    @Test
+    fun aWriteRefusedForLackOfALinkIsNotABusyRadio() {
+        // 476C-7168-C938: Bluetooth off and on left a dead link that refused every write with 4.
+        listOf(1, 4, 9).forEach { assertTrue("code $it", ThinkerRideProtocol.isLinkGone(it)) }
+        // 0 = success, 201 = busy: the link is there.
+        listOf(0, 201, null).forEach { assertFalse("code $it", ThinkerRideProtocol.isLinkGone(it)) }
+    }
+
+    @Test
+    fun theHoldUpHintComesBeforeTheVideoWaitEnds() {
+        assertTrue(ThinkerRideTransport.VIDEO_WAIT_NOTICE_MS < ThinkerRideTransport.VIDEO_CONNECT_TIMEOUT_MS)
+    }
 }

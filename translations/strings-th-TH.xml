@@ -2064,4 +2064,6 @@
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">เปิดหน้าจอ: เหมือนเดิม Android จะขอแชร์หน้าจอ</string>
     <string name="legacy_screen_off_5dd9bfdb">ปิดหน้าจอ</string>
     <string name="legacy_screen_on_7ee5fdf3">เปิดหน้าจอ</string>
+    <!-- Source: tbox/ThinkerRideTransport.kt (KOVE: shown while the bike has not opened the picture) -->
+    <string name="legacy_if_the_bike_s_screen_stays_empty_press_and_hold__6bd678d8">หากหน้าจอของมอเตอร์ไซค์ยังว่างอยู่ ให้กดปุ่ม UP บนมอเตอร์ไซค์ค้างไว้</string>
 </resources>

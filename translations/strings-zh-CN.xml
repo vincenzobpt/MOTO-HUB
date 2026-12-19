@@ -2065,4 +2065,6 @@
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">亮屏：和以往一样，Android 会请求共享屏幕。</string>
     <string name="legacy_screen_off_5dd9bfdb">熄屏</string>
     <string name="legacy_screen_on_7ee5fdf3">亮屏</string>
+    <!-- Source: tbox/ThinkerRideTransport.kt (KOVE: shown while the bike has not opened the picture) -->
+    <string name="legacy_if_the_bike_s_screen_stays_empty_press_and_hold__6bd678d8">如果摩托车屏幕仍然空白，请长按摩托车上的 UP 键。</string>
 </resources>

@@ -23,6 +23,13 @@ import java.nio.charset.StandardCharsets
  */
 object ThinkerRideProtocol {
 
+    /**
+     * `BluetoothStatusCodes` with which a GATT write says the link itself is gone, as opposed to
+     * busy: Bluetooth off (1), device not connected (4, not in the public SDK), GATT service
+     * unbound (9). Retrying on that link can never succeed.
+     */
+    fun isLinkGone(writeStatus: Int?): Boolean = writeStatus == 1 || writeStatus == 4 || writeStatus == 9
+
     /** Control channel: framed JSON + binary handshake; the dash heartbeats here too. */
     const val CONTROL_PORT = 17818
 
