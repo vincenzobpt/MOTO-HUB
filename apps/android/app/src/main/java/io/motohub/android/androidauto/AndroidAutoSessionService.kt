@@ -1347,7 +1347,7 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         previousHandle.transport.configureProtocolProfile(
             TBoxModelProfile.resolve(
                 previousHandle.motorcycle.modelId,
-                null,
+                capabilityStore.load(previousHandle.motorcycle)?.capabilities,
                 ProfileOverride.byKey(previousHandle.motorcycle.profileOverrideKey)
             ),
             previousHandle.motorcycle
