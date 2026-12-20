@@ -21,8 +21,6 @@ import android.os.Looper
 import android.os.Process
 import io.motohub.android.feature.settings.MotoHubSettings
 import io.motohub.android.session.MotorcycleProfile
-import io.motohub.android.i18n.MotoHubStrings
-import io.motohub.android.net.WifiJoinHold
 import io.motohub.android.session.ProjectionEventLog
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -73,14 +71,6 @@ class TBoxWifiDirectConnector(
 
     suspend fun connect(profile: MotorcycleProfile): Result<TBoxLink.WifiDirect> =
         withContext(Dispatchers.IO) {
-            // A Wi-Fi Direct join can take the phone off its Wi-Fi too (WifiJoinHold).
-            if (WifiJoinHold.isHeld) {
-                WifiJoinHold.noteDeferredJoin()
-                log("Wi-Fi Direct join to ${profile.ssid} not started: an app update is downloading.")
-                return@withContext Result.failure(
-                    IllegalStateException(MotoHubStrings.get(WifiJoinHold.JOIN_REFUSED_MESSAGE))
-                )
-            }
             // Before the framework, not after: a process without NEARBY_WIFI_DEVICES gets the same
             // bare "internal error" from discoverPeers() and connect() that a wedged P2P stack
             // gives, and no amount of retrying or state-clearing can tell the two apart or fix
@@ -125,8 +115,12 @@ class TBoxWifiDirectConnector(
                     outcome.await()
                 }.getOrThrow()
                 handedOff = true
+                onJoinSucceeded(footprint) {
+                    stopDiscoveryAfterJoin(manager, channel)
+                }
                 Result.success(link)
             } catch (timeout: TimeoutCancellationException) {
+                onJoinTimedOut(footprint, quirkStore, log)
                 Result.failure(
                     IllegalStateException(
                         "No Wi-Fi Direct group formed within ${CONNECT_TIMEOUT_MS / 1000}s for ${profile.ssid}. " +
@@ -494,51 +488,87 @@ class TBoxWifiDirectConnector(
         outcome: CompletableDeferred<Result<TBoxLink.WifiDirect>>,
         footprint: P2pJoinFootprint
     ): Int? {
-        // A group that was already formed settles through the receiver; joining again would tear
-        // down the link the caller is about to use.
-        if (outcome.isCompleted) return null
-        val peer = discoverPeer(manager, channel, profile, outcome, footprint)
-        if (outcome.isCompleted) return null
-
-        // Discovery and connect() contend for the same radio state machine; leaving the scan
-        // running is a known way to get connect() rejected. Not for a PIN dash: the Bosch mySPIN
-        // launcher connects with the scan still running, and Samsung phones empty the peer list
-        // the moment it stops, while the dash keeps its Wi-Fi up for only about 5 s after handing
-        // over the PIN.
-        if (wpsPin == null) awaitAction { listener -> manager.stopPeerDiscovery(channel, listener) }
-
-        // Read back before connect(), not only after it was refused. Some frameworks empty
-        // their peer list the moment discovery stops (see [connectWithRetry]), which turns the
-        // address just discovered into an address the framework no longer knows - and the only
-        // answer it has for that is a bare ERROR in single-digit milliseconds. The post-mortem
-        // snapshot could never say whether the peer went before the call or because of it; this
-        // one can. Logged only when it happened: a line on every join is noise.
-        if (peer != null && wpsPin == null &&
-            requestPeers(manager, channel).none { candidate ->
-                candidate.deviceAddress.equals(peer.deviceAddress, ignoreCase = true)
+        val discoveredDevices = HashMap<String, WifiP2pDevice>()
+        val adapter = object : P2pRoundAdapter {
+            override suspend fun discoverPeer(): P2pDiscoveredPeer? {
+                val device = this@TBoxWifiDirectConnector.discoverPeer(
+                    manager,
+                    channel,
+                    profile,
+                    outcome,
+                    footprint
+                ) ?: return null
+                discoveredDevices[device.deviceAddress] = device
+                return P2pDiscoveredPeer(
+                    address = device.deviceAddress,
+                    isInvited = device.status == WifiP2pDevice.INVITED
+                )
             }
-        ) {
-            footprint.peerListClearedOnStop = true
-            log(
-                "The dash left the Wi-Fi Direct peer list as soon as discovery stopped, so a " +
-                    "connect() by its address is about to be refused outright on this phone."
-            )
-        }
 
-        if (peer?.status == WifiP2pDevice.INVITED || footprint.discoveryRefused) {
-            // A half-open invitation keeps failing every new connect() until it is cancelled, and
-            // it is not necessarily ours: the OEM companion app leaves them behind too. EasyConn
-            // cancels and waits before retrying; so do we. A framework that would not even start
-            // discovery is the same wedged stack seen from the other side - riders' logs show
-            // "peer discovery could not start" and an instant connect() rejection together - so
-            // it gets the same clear before we add a request of our own to the pile.
-            log("Clearing a pending Wi-Fi Direct invitation before joining ${profile.ssid}.")
-            awaitAction { listener -> manager.cancelConnect(channel, listener) }
-            delay(CANCEL_SETTLE_MS)
-        }
-        if (outcome.isCompleted) return null
+            override suspend fun stopPeerDiscovery() {
+                awaitAction { listener -> manager.stopPeerDiscovery(channel, listener) }
+            }
 
-        return connectWithRetry(manager, channel, profile, peer, outcome, footprint)
+            override suspend fun requestPeerAddressesAfterStop(): Collection<String>? =
+                requestPeersOrNull(manager, channel)?.map { it.deviceAddress }
+
+            override suspend fun cancelPendingInvitation() {
+                awaitAction { listener -> manager.cancelConnect(channel, listener) }
+                delay(CANCEL_SETTLE_MS)
+            }
+
+            override fun hasCredentialsConfig(): Boolean = buildConfig(profile, null) != null
+
+            override suspend fun issueConnect(mode: P2pConnectMode, address: String?): Int? {
+                val device = when (mode) {
+                    P2pConnectMode.ADDRESS,
+                    P2pConnectMode.REDISCOVERED_ADDRESS -> address?.let { discoveredDevices[it] }
+                    P2pConnectMode.CREDENTIALS -> null
+                }
+                val config = buildConfig(profile, device) ?: run {
+                    // The peer form of buildConfig cannot fail, but a return that settles nothing
+                    // would leave the join sitting out the whole 35s budget for a question already
+                    // answered - so the impossible branch still publishes a failure.
+                    outcome.complete(
+                        Result.failure(
+                            IllegalStateException(
+                                "Wi-Fi Direct join is not possible for ${profile.ssid}: its name " +
+                                    "cannot be used as a group name, and no peer address for the " +
+                                    "dash could be built either."
+                            )
+                        )
+                    )
+                    return CONNECT_OUTCOME_PUBLISHED
+                }
+                return this@TBoxWifiDirectConnector.issueConnect(manager, channel, config)
+            }
+
+            override suspend fun logRejectionDiagnostics(address: String?) {
+                val device = address?.let { discoveredDevices[it] }
+                logConnectRejectionDiagnostics(manager, channel, profile, device)
+            }
+
+            override fun onOutcomeFailed(message: String) {
+                outcome.complete(Result.failure(IllegalStateException(message)))
+            }
+
+            override fun isOutcomeCompleted(): Boolean = outcome.isCompleted
+
+            override suspend fun delayBeforeRetry() {
+                delay(CONNECT_RETRY_DELAY_MS)
+            }
+
+            override fun log(message: String) {
+                this@TBoxWifiDirectConnector.log(message)
+            }
+        }
+        return runAttemptJoin(
+            ssid = profile.ssid,
+            wpsPin = wpsPin,
+            footprint = footprint,
+            quirkStore = quirkStore,
+            adapter = adapter
+        )
     }
 
     /**
@@ -570,6 +600,7 @@ class TBoxWifiDirectConnector(
         }
         footprint.lastScanRefused = false
         footprint.discoveryStarted = true
+        footprint.discoveryLeftRunning = true
         val deadline = System.nanoTime() + PEER_DISCOVERY_TIMEOUT_MS * 1_000_000
         while (System.nanoTime() < deadline && !outcome.isCompleted) {
             val match = requestPeers(manager, channel).firstOrNull { peer ->
@@ -589,127 +620,51 @@ class TBoxWifiDirectConnector(
         return null
     }
 
-    /**
-     * Issues `connect()`, retrying a rejection once. The first attempt joins by peer address
-     * (what the OEM app does); the retry drops to the credentials join instead of repeating the
-     * identical config. Some frameworks (seen on Xiaomi HyperOS / Android 16) clear their peer
-     * list the moment discovery stops and then reject the address-based config with a bare
-     * `ERROR` in ~2ms - the rejection snapshot shows "dash peer=not in the peer list" - so
-     * re-sending the same address can never succeed there, while the credentials join carries
-     * no peer address and is accepted by those same frameworks.
-     *
-     * Returns null when the outcome was handed over (accepted, pending, or a published failure)
-     * and the last rejection reason when both attempts were refused - a refusal is [join]'s to
-     * judge, because only it knows how much of the join budget is left to wait out a wedged
-     * stack.
-     */
-    private suspend fun connectWithRetry(
-        manager: WifiP2pManager,
-        channel: WifiP2pManager.Channel,
-        profile: MotorcycleProfile,
-        peer: WifiP2pDevice?,
-        outcome: CompletableDeferred<Result<TBoxLink.WifiDirect>>,
-        footprint: P2pJoinFootprint
-    ): Int? {
-        var lastReason: Int? = null
-        for (attempt in 0 until CONNECT_ATTEMPTS) {
-            if (outcome.isCompleted) return null
-            val joinPeer = peer?.takeIf { attempt == 0 }
-            // buildConfig(profile, null) is the credentials form; it returns null when the SSID
-            // or passphrase cannot express one (setNetworkName rejects non-"DIRECT-" names,
-            // build() rejects a bad passphrase length).
-            var addressPeer = joinPeer
-            var rediscovered = false
-            var config = buildConfig(profile, joinPeer)
-            if (config == null) {
-                // No credentials form for this profile. Falling back to the address config
-                // unchanged - which is what this code used to do - re-sends the request that
-                // was just refused, and the retry that exists precisely for a flushed peer list
-                // becomes a second copy of the failure. Worse, it was logged as "as a legacy
-                // client": field log 94b0a3da has four rounds of a fallback that never ran.
-                //
-                // Find the dash again instead and connect with the scan STILL RUNNING. That is
-                // the one form that carries an address the framework currently knows, and on a
-                // stack that empties its list when discovery stops it is the only one left.
-                if (peer == null) {
-                    // A scan the phone refused to start says nothing about the dash: report a refused
-                    // round, so [join] waits for the app's window or settles, as it does for a refused
-                    // connect().
-                    if (retriesRefusedScan(footprint.lastScanRefused, hasPin = wpsPin != null)) {
-                        return WifiP2pManager.ERROR
-                    }
-                    outcome.complete(
-                        Result.failure(
-                            IllegalStateException(
-                                "Wi-Fi Direct join is not possible for ${profile.ssid}: the dash " +
-                                    "did not answer Wi-Fi Direct discovery, and its name cannot " +
-                                    "be used as a group name either. Make sure the dash screen " +
-                                    "is on and showing its connection page, then retry."
-                            )
-                        )
-                    )
-                    return null
+    private val quirkStore: P2pQuirkStore = object : P2pQuirkStore {
+        override fun isPeerListClearedOnStopRemembered(): Boolean = runCatching {
+            val prefs = appContext.getSharedPreferences(P2P_QUIRK_PREFERENCES, Context.MODE_PRIVATE)
+            prefs.getString(KEY_KEPT_DISCOVERY_FAILED_BUILD, null) != Build.FINGERPRINT &&
+                prefs.getString(KEY_PEER_LIST_CLEARED_BUILD, null) == Build.FINGERPRINT
+        }.getOrDefault(false)
+
+        override fun rememberPeerListClearedOnStop() {
+            runCatching {
+                val prefs = appContext.getSharedPreferences(P2P_QUIRK_PREFERENCES, Context.MODE_PRIVATE)
+                if (prefs.getString(KEY_KEPT_DISCOVERY_FAILED_BUILD, null) == Build.FINGERPRINT) {
+                    return
                 }
-                addressPeer = discoverPeer(manager, channel, profile, outcome, footprint) ?: peer
-                if (outcome.isCompleted) return null
-                rediscovered = true
-                // The peer form of buildConfig cannot fail, but a return that settles nothing
-                // would leave the join sitting out the whole 35s budget for a question already
-                // answered - so the impossible branch still publishes a failure.
-                config = buildConfig(profile, addressPeer) ?: run {
-                    outcome.complete(
-                        Result.failure(
-                            IllegalStateException(
-                                "Wi-Fi Direct join is not possible for ${profile.ssid}: its name " +
-                                    "cannot be used as a group name, and no peer address for the " +
-                                    "dash could be built either."
-                            )
-                        )
-                    )
-                    return null
-                }
-            }
-            log(
-                when {
-                    rediscovered ->
-                        "Joining the dash at ${addressPeer?.deviceAddress} with discovery still " +
-                            "running (attempt ${attempt + 1}): ${profile.ssid} is not a group " +
-                            "name, so there is no credentials join to fall back to."
-                    joinPeer != null ->
-                        "Joining the dash at ${joinPeer.deviceAddress} (attempt ${attempt + 1})."
-                    else ->
-                        "Joining Wi-Fi Direct group ${profile.ssid} as a legacy client " +
-                            "(attempt ${attempt + 1})."
-                }
-            )
-            // Set before the call, not after: a rejected connect() can still have left an
-            // invitation behind on some frameworks, and the cleanup must know to cancel it.
-            footprint.connectIssued = true
-            when (val reason = issueConnect(manager, channel, config)) {
-                null -> {
-                    log("Wi-Fi Direct connect() accepted; waiting for the group to form.")
-                    return null
-                }
-                WifiP2pManager.BUSY -> {
-                    // A stale group is being torn down; the connection-changed broadcast still fires.
-                    log("Wi-Fi Direct connect() busy; waiting for the pending group.")
-                    return null
-                }
-                else -> {
-                    lastReason = reason
-                    if (attempt == CONNECT_ATTEMPTS - 1) {
-                        logConnectRejectionDiagnostics(manager, channel, profile, addressPeer ?: peer)
-                        return reason
-                    }
-                    log("Wi-Fi Direct connect() failed (${reasonName(reason)}); retrying.")
-                    logConnectRejectionDiagnostics(manager, channel, profile, addressPeer ?: peer)
-                    delay(CONNECT_RETRY_DELAY_MS)
-                }
+                prefs.edit()
+                    .putString(KEY_PEER_LIST_CLEARED_BUILD, Build.FINGERPRINT)
+                    .apply()
             }
         }
-        return lastReason
+
+        override fun markKeptDiscoveryFailed() {
+            runCatching {
+                appContext.getSharedPreferences(P2P_QUIRK_PREFERENCES, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_PEER_LIST_CLEARED_BUILD)
+                    .putString(KEY_KEPT_DISCOVERY_FAILED_BUILD, Build.FINGERPRINT)
+                    .apply()
+            }
+        }
     }
 
+    /**
+     * Fire-and-forget stop after a kept-discovery quirk join already handed off a link, so the
+     * radio stops scanning without blocking hand-off for up to [FRAMEWORK_CALL_TIMEOUT_MS].
+     */
+    private fun stopDiscoveryAfterJoin(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel
+    ) {
+        runCatching {
+            manager.stopPeerDiscovery(channel, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() = Unit
+                override fun onFailure(reason: Int) = Unit
+            })
+        }
+    }
     /**
      * One bounded snapshot of the P2P stack, taken when `connect()` was rejected. The bare
      * `ERROR` reason carries no context at all: whether a group already exists (and who owns
@@ -825,18 +780,24 @@ class TBoxWifiDirectConnector(
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun requestPeers(
+    private suspend fun requestPeersOrNull(
         manager: WifiP2pManager,
         channel: WifiP2pManager.Channel
-    ): Collection<WifiP2pDevice> = withTimeoutOrNull(FRAMEWORK_CALL_TIMEOUT_MS) {
+    ): Collection<WifiP2pDevice>? = withTimeoutOrNull(FRAMEWORK_CALL_TIMEOUT_MS) {
         suspendCancellableCoroutine { continuation ->
             runCatching {
                 manager.requestPeers(channel) { peers ->
                     if (continuation.isActive) continuation.resume(peers.deviceList)
                 }
-            }.onFailure { if (continuation.isActive) continuation.resume(emptyList()) }
+            }.onFailure { if (continuation.isActive) continuation.resume(null) }
         }
-    } ?: emptyList()
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestPeers(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel
+    ): Collection<WifiP2pDevice> = requestPeersOrNull(manager, channel) ?: emptyList()
 
     // Same permission gate as the rest of this connector: NEARBY_WIFI_DEVICES/ACCESS_FINE_LOCATION
     // are requested by the connection UI before any T-Box join starts.
@@ -1068,13 +1029,6 @@ class TBoxWifiDirectConnector(
         }
     }
 
-    private fun reasonName(reason: Int): String = when (reason) {
-        WifiP2pManager.P2P_UNSUPPORTED -> "P2P unsupported"
-        WifiP2pManager.ERROR -> "internal error"
-        WifiP2pManager.BUSY -> "busy"
-        WifiP2pManager.NO_SERVICE_REQUESTS -> "no service requests"
-        else -> "reason $reason"
-    }
 
     private fun p2pStateName(state: Int?): String = when (state) {
         WifiP2pManager.WIFI_P2P_STATE_ENABLED -> "enabled"
@@ -1175,7 +1129,7 @@ class TBoxWifiDirectConnector(
      * mutable holder rather than a return value: the join can end at a timeout or a cancellation,
      * both of which skip whatever it would have returned.
      */
-    private class P2pJoinFootprint {
+    internal class P2pJoinFootprint {
         /** `discoverPeers()` was accepted, so a scan of ours may still be running. */
         var discoveryStarted = false
 
@@ -1205,6 +1159,12 @@ class TBoxWifiDirectConnector(
         /** The dash fell out of the peer list when discovery was stopped. See [attemptJoin]. */
         var peerListClearedOnStop = false
 
+        /** Discovery was left running because of the remembered peer-list-cleared quirk. */
+        var keptDiscoveryForQuirk = false
+
+        /** Peer discovery is currently running and has not been stopped yet. */
+        var discoveryLeftRunning = false
+
         /**
          * This process had a window on screen at least once while this join was running.
          *
@@ -1227,6 +1187,36 @@ class TBoxWifiDirectConnector(
         var adoptedExistingGroup = false
     }
 
+    internal data class P2pDiscoveredPeer(
+        val address: String,
+        val isInvited: Boolean = false
+    )
+
+    internal enum class P2pConnectMode {
+        ADDRESS,
+        CREDENTIALS,
+        REDISCOVERED_ADDRESS
+    }
+
+    internal interface P2pQuirkStore {
+        fun isPeerListClearedOnStopRemembered(): Boolean
+        fun rememberPeerListClearedOnStop()
+        fun markKeptDiscoveryFailed()
+    }
+
+    internal interface P2pRoundAdapter {
+        suspend fun discoverPeer(): P2pDiscoveredPeer?
+        suspend fun stopPeerDiscovery()
+        suspend fun requestPeerAddressesAfterStop(): Collection<String>?
+        suspend fun cancelPendingInvitation()
+        fun hasCredentialsConfig(): Boolean
+        suspend fun issueConnect(mode: P2pConnectMode, address: String?): Int?
+        suspend fun logRejectionDiagnostics(address: String?)
+        fun onOutcomeFailed(message: String)
+        fun isOutcomeCompleted(): Boolean
+        suspend fun delayBeforeRetry()
+        fun log(message: String)
+    }
     companion object {
         /**
          * Whole-join budget: peer discovery, the preparation calls, and the group forming. The
@@ -1243,12 +1233,21 @@ class TBoxWifiDirectConnector(
         private const val CONNECT_CALL_TIMEOUT_MS = 6_000L
         /** Distinguishes "connect() was accepted" from "the framework never answered". */
         private const val CONNECT_ACCEPTED = Int.MIN_VALUE
+        /** Sentinel returned by [P2pRoundAdapter.issueConnect] when an outcome was already published. */
+        private const val CONNECT_OUTCOME_PUBLISHED = Int.MIN_VALUE + 1
         private const val CANCEL_SETTLE_MS = 500L
         /** Whole-teardown budget, spent on a path where the rider is already waiting for an error. */
         private const val P2P_RELEASE_TIMEOUT_MS = 4_000L
         private const val CONNECT_ATTEMPTS = 2
         private const val CONNECT_RETRY_DELAY_MS = 1_200L
 
+        internal fun reasonName(reason: Int): String = when (reason) {
+            WifiP2pManager.P2P_UNSUPPORTED -> "P2P unsupported"
+            WifiP2pManager.ERROR -> "internal error"
+            WifiP2pManager.BUSY -> "busy"
+            WifiP2pManager.NO_SERVICE_REQUESTS -> "no service requests"
+            else -> "reason $reason"
+        }
         /**
          * How long a stack that refused a whole join round is left alone before the next one.
          *
@@ -1373,7 +1372,302 @@ class TBoxWifiDirectConnector(
             address.address.fold(0) { acc, byte -> (acc shl 8) or (byte.toInt() and 0xFF) }
 
         private const val DIRECT_PREFIX = "DIRECT-"
+        private const val P2P_QUIRK_PREFERENCES = "tbox_wifi_direct_quirks"
+        private const val KEY_PEER_LIST_CLEARED_BUILD = "peer_list_cleared_on_stop_build"
+        private const val KEY_KEPT_DISCOVERY_FAILED_BUILD = "kept_discovery_failed_build"
 
+        /**
+         * Whether [runAttemptJoin] should stop peer discovery before issuing `connect()`.
+         *
+         * Stopping discovery avoids radio contention on most phones. PIN joins ([wpsPin] != null)
+         * always leave discovery running; devices remembered as emptying their peer list on
+         * `stopPeerDiscovery()` ([knownPeerListClearedOnStop]) only keep discovery running when
+         * a peer was actually discovered ([hasPeer]). When no peer was found (`hasPeer == false`),
+         * discovery is stopped before the credentials-only `connect()`, matching main.
+         */
+        internal fun shouldStopDiscoveryBeforeConnect(
+            wpsPin: String?,
+            knownPeerListClearedOnStop: Boolean,
+            hasPeer: Boolean
+        ): Boolean = wpsPin == null && (!knownPeerListClearedOnStop || !hasPeer)
+
+        /**
+         * True only when the framework actually answered `requestPeers()` after
+         * `stopPeerDiscovery()` (non-null [peersAfterStop]) and the discovered peer disappeared.
+         * A timeout or exception (`peersAfterStop == null`) must never persist the quirk.
+         */
+        internal fun wasPeerClearedOnStop(
+            peerAddress: String?,
+            peersAfterStop: Collection<String>?
+        ): Boolean = peerAddress != null &&
+            peersAfterStop != null &&
+            peersAfterStop.none { it.equals(peerAddress, ignoreCase = true) }
+
+        /**
+         * When stopping discovery in this round just evicted the discovered peer from the
+         * framework's peer list, attempt 0 (connecting by that evicted peer address) is guaranteed
+         * to be rejected with a bare `ERROR`. Skip straight to attempt 1 instead of paying for the
+         * guaranteed rejection and retry delay.
+         */
+        internal fun shouldSkipFirstAddressAttempt(
+            peerClearedThisRound: Boolean,
+            hasPeer: Boolean
+        ): Boolean = peerClearedThisRound && hasPeer
+
+        /**
+         * Whether an outright rejection on attempt 0 of the kept-discovery quirk path should
+         * permanently disable kept-discovery on this OS build and stop the running scan before
+         * attempt 1. `BUSY` is excluded because a pending group teardown can still form a group;
+         * if it never does, the join timeout calls [onJoinTimedOut] to mark kept-discovery failed.
+         */
+        internal fun shouldHandleKeptDiscoveryConnectFailure(
+            keptDiscoveryForQuirk: Boolean,
+            attempt: Int,
+            hasAddressPeer: Boolean,
+            connectReason: Int?
+        ): Boolean = keptDiscoveryForQuirk &&
+            attempt == 0 &&
+            hasAddressPeer &&
+            connectReason != null &&
+            connectReason != WifiP2pManager.BUSY
+
+        /**
+         * Whether a post-join non-blocking `stopPeerDiscovery()` should run after a link was
+         * handed off. Fires only when discovery was left running specifically for the peer-list
+         * quirk — never for PIN (mySPIN) joins or joins whose discovery was already stopped.
+         */
+        internal fun shouldStopDiscoveryAfterJoin(
+            keptDiscoveryForQuirk: Boolean,
+            discoveryLeftRunning: Boolean
+        ): Boolean = keptDiscoveryForQuirk && discoveryLeftRunning
+
+        internal fun onJoinSucceeded(
+            footprint: P2pJoinFootprint,
+            stopDiscoveryFireAndForget: () -> Unit
+        ) {
+            if (shouldStopDiscoveryAfterJoin(footprint.keptDiscoveryForQuirk, footprint.discoveryLeftRunning)) {
+                stopDiscoveryFireAndForget()
+                footprint.discoveryLeftRunning = false
+            }
+        }
+
+        internal fun onJoinTimedOut(
+            footprint: P2pJoinFootprint,
+            quirkStore: P2pQuirkStore,
+            log: (String) -> Unit
+        ) {
+            if (footprint.keptDiscoveryForQuirk) {
+                quirkStore.markKeptDiscoveryFailed()
+                log(
+                    "Wi-Fi Direct join timed out while keeping discovery running; disabling the " +
+                        "kept-discovery quirk for this OS build so subsequent joins use the " +
+                        "standard path."
+                )
+            }
+        }
+
+        internal suspend fun runAttemptJoin(
+            ssid: String,
+            wpsPin: String?,
+            footprint: P2pJoinFootprint,
+            quirkStore: P2pQuirkStore,
+            adapter: P2pRoundAdapter
+        ): Int? {
+            // A group that was already formed settles through the receiver; joining again would tear
+            // down the link the caller is about to use.
+            if (adapter.isOutcomeCompleted()) return null
+            val peer = adapter.discoverPeer()
+            if (adapter.isOutcomeCompleted()) return null
+
+            // Discovery and connect() contend for the same radio state machine; leaving the scan
+            // running is a known way to get connect() rejected. Not for a PIN dash: the Bosch mySPIN
+            // launcher connects with the scan still running, and Samsung phones empty the peer list
+            // the moment it stops, while the dash keeps its Wi-Fi up for only about 5 s after handing
+            // over the PIN.
+            val knownClearedOnStop = quirkStore.isPeerListClearedOnStopRemembered()
+            val stopDiscovery = shouldStopDiscoveryBeforeConnect(
+                wpsPin = wpsPin,
+                knownPeerListClearedOnStop = knownClearedOnStop,
+                hasPeer = peer != null
+            )
+            val keptDiscoveryForQuirk = wpsPin == null && !stopDiscovery
+            if (stopDiscovery) {
+                adapter.stopPeerDiscovery()
+                footprint.discoveryLeftRunning = false
+            } else if (keptDiscoveryForQuirk) {
+                footprint.keptDiscoveryForQuirk = true
+                adapter.log(
+                    "Keeping Wi-Fi Direct discovery running while joining $ssid " +
+                        "(this phone clears its peer list when discovery stops)."
+                )
+            }
+
+            // Read back before connect(), not only after it was refused. Some frameworks empty
+            // their peer list the moment discovery stops (see [runConnectWithRetry]), which turns the
+            // address just discovered into an address the framework no longer knows - and the only
+            // answer it has for that is a bare ERROR in single-digit milliseconds. The post-mortem
+            // snapshot could never say whether the peer went before the call or because of it; this
+            // one can. Logged only when the framework actually answered (null means timeout/error)
+            // and confirmed the peer disappeared.
+            val peersAfterStop = if (peer != null && stopDiscovery) {
+                adapter.requestPeerAddressesAfterStop()
+            } else {
+                null
+            }
+            val peerClearedThisRound = wasPeerClearedOnStop(
+                peerAddress = peer?.address,
+                peersAfterStop = peersAfterStop
+            )
+            if (peerClearedThisRound) {
+                footprint.peerListClearedOnStop = true
+                quirkStore.rememberPeerListClearedOnStop()
+                adapter.log(
+                    "The dash left the Wi-Fi Direct peer list as soon as discovery stopped; " +
+                        "skipping the doomed address connect()."
+                )
+            }
+
+            if (peer?.isInvited == true || footprint.discoveryRefused) {
+                // A half-open invitation keeps failing every new connect() until it is cancelled, and
+                // it is not necessarily ours: the OEM companion app leaves them behind too. EasyConn
+                // cancels and waits before retrying; so do we. A framework that would not even start
+                // discovery is the same wedged stack seen from the other side - riders' logs show
+                // "peer discovery could not start" and an instant connect() rejection together - so
+                // it gets the same clear before we add a request of our own to the pile.
+                adapter.log("Clearing a pending Wi-Fi Direct invitation before joining $ssid.")
+                adapter.cancelPendingInvitation()
+            }
+            if (adapter.isOutcomeCompleted()) return null
+
+            return runConnectWithRetry(
+                ssid = ssid,
+                peer = peer,
+                footprint = footprint,
+                quirkStore = quirkStore,
+                adapter = adapter,
+                peerClearedThisRound = peerClearedThisRound,
+                keptDiscoveryForQuirk = keptDiscoveryForQuirk,
+                hasPin = wpsPin != null
+            )
+        }
+
+        /**
+         * Issues `connect()`, retrying a rejection once. The first attempt joins by peer address
+         * (what the OEM app does); the retry drops to the credentials join instead of repeating the
+         * identical config. Some frameworks (seen on Xiaomi HyperOS / Android 16) clear their peer
+         * list the moment discovery stops and then reject the address-based config with a bare
+         * `ERROR` in ~2ms - the rejection snapshot shows "dash peer=not in the peer list" - so
+         * re-sending the same address can never succeed there, while the credentials join carries
+         * no peer address and is accepted by those same frameworks.
+         */
+        internal suspend fun runConnectWithRetry(
+            ssid: String,
+            peer: P2pDiscoveredPeer?,
+            footprint: P2pJoinFootprint,
+            quirkStore: P2pQuirkStore,
+            adapter: P2pRoundAdapter,
+            peerClearedThisRound: Boolean = false,
+            keptDiscoveryForQuirk: Boolean = false,
+            hasPin: Boolean = false
+        ): Int? {
+            var lastReason: Int? = null
+            val startAttempt = if (shouldSkipFirstAddressAttempt(peerClearedThisRound, peer != null)) 1 else 0
+            for (attempt in startAttempt until CONNECT_ATTEMPTS) {
+                if (adapter.isOutcomeCompleted()) return null
+                val joinPeer = peer?.takeIf { attempt == 0 }
+                var addressPeer = joinPeer
+                val mode: P2pConnectMode
+                if (joinPeer != null) {
+                    mode = P2pConnectMode.ADDRESS
+                } else if (adapter.hasCredentialsConfig()) {
+                    mode = P2pConnectMode.CREDENTIALS
+                } else {
+                    // No credentials form for this profile. Falling back to the address config
+                    // unchanged - which is what this code used to do - re-sends the request that
+                    // was just refused, and the retry that exists precisely for a flushed peer list
+                    // becomes a second copy of the failure. Worse, it was logged as "as a legacy
+                    // client": field log 94b0a3da has four rounds of a fallback that never ran.
+                    //
+                    // Find the dash again instead and connect with the scan STILL RUNNING. That is
+                    // the one form that carries an address the framework currently knows, and on a
+                    // stack that empties its list when discovery stops it is the only one left.
+                    if (peer == null) {
+                        // A scan the phone refused to start says nothing about the dash: report a refused
+                        // round, so [join] waits for the app's window or settles, as it does for a refused
+                        // connect().
+                        if (retriesRefusedScan(footprint.lastScanRefused, hasPin = hasPin)) {
+                            return WifiP2pManager.ERROR
+                        }
+                        adapter.onOutcomeFailed(
+                            "Wi-Fi Direct join is not possible for $ssid: the dash " +
+                                "did not answer Wi-Fi Direct discovery, and its name cannot " +
+                                "be used as a group name either. Make sure the dash screen " +
+                                "is on and showing its connection page, then retry."
+                        )
+                        return null
+                    }
+                    addressPeer = adapter.discoverPeer() ?: peer
+                    if (adapter.isOutcomeCompleted()) return null
+                    mode = P2pConnectMode.REDISCOVERED_ADDRESS
+                }
+                adapter.log(
+                    when (mode) {
+                        P2pConnectMode.REDISCOVERED_ADDRESS ->
+                            "Joining the dash at ${addressPeer?.address} with discovery still " +
+                                "running (attempt ${attempt + 1}): $ssid is not a group " +
+                                "name, so there is no credentials join to fall back to."
+                        P2pConnectMode.ADDRESS ->
+                            "Joining the dash at ${joinPeer?.address} (attempt ${attempt + 1})."
+                        P2pConnectMode.CREDENTIALS ->
+                            "Joining Wi-Fi Direct group $ssid as a legacy client " +
+                                "(attempt ${attempt + 1})."
+                    }
+                )
+                // Set before the call, not after: a rejected connect() can still have left an
+                // invitation behind on some frameworks, and the cleanup must know to cancel it.
+                footprint.connectIssued = true
+                when (val reason = adapter.issueConnect(mode, addressPeer?.address)) {
+                    null -> {
+                        adapter.log("Wi-Fi Direct connect() accepted; waiting for the group to form.")
+                        return null
+                    }
+                    CONNECT_OUTCOME_PUBLISHED -> return null
+                    WifiP2pManager.BUSY -> {
+                        // A stale group is being torn down; the connection-changed broadcast still fires.
+                        adapter.log("Wi-Fi Direct connect() busy; waiting for the pending group.")
+                        return null
+                    }
+                    else -> {
+                        lastReason = reason
+                        val keptAttemptFailed = shouldHandleKeptDiscoveryConnectFailure(
+                            keptDiscoveryForQuirk = keptDiscoveryForQuirk,
+                            attempt = attempt,
+                            hasAddressPeer = joinPeer != null,
+                            connectReason = reason
+                        )
+                        if (keptAttemptFailed) {
+                            quirkStore.markKeptDiscoveryFailed()
+                            footprint.keptDiscoveryForQuirk = false
+                        }
+                        if (attempt == CONNECT_ATTEMPTS - 1) {
+                            adapter.logRejectionDiagnostics(addressPeer?.address ?: peer?.address)
+                            return reason
+                        }
+                        adapter.log("Wi-Fi Direct connect() failed (${reasonName(reason)}); retrying.")
+                        adapter.logRejectionDiagnostics(addressPeer?.address ?: peer?.address)
+                        if (keptAttemptFailed) {
+                            // Keeping discovery running got attempt 0 rejected on this phone; stop
+                            // the scan now so the credentials fallback on attempt 1 runs with
+                            // discovery stopped (matching main without paying the 6s wedge settle).
+                            adapter.stopPeerDiscovery()
+                            footprint.discoveryLeftRunning = false
+                        }
+                        adapter.delayBeforeRetry()
+                    }
+                }
+            }
+            return lastReason
+        }
         /**
          * Whether a join round that was refused outright should be retried after a settle,
          * given how much of the whole-join budget it has already spent.
