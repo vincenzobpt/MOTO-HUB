@@ -168,7 +168,7 @@ sealed interface TBoxLink {
         // associated to the dash's network has its own cost (no other network usable over that
         // link until the group is actually torn down) that only a rider hitting this dash
         // should pay. See MotoHubSettings.keepWifiDirectAfterDisconnect.
-        private val releaseGroupOnDisconnect: Boolean = true
+        val releaseGroupOnDisconnect: Boolean = true
     ) : TBoxLink {
         override val network: Network? = null
         override val peerHint: Inet4Address = gatewayIp

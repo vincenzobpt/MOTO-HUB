@@ -4,6 +4,7 @@
 package io.motohub.android.session
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -27,6 +28,7 @@ import androidx.core.content.ContextCompat
 import io.motohub.android.MainActivity
 import io.motohub.android.R
 import io.motohub.android.encoding.AdaptiveVideoController
+import io.motohub.android.encoding.AdaptiveVideoPolicy
 import io.motohub.android.encoding.AvcEncoder
 import io.motohub.android.encoding.EncoderProfile
 import io.motohub.android.encoding.JpegDisplaySource
@@ -39,8 +41,10 @@ import io.motohub.android.feature.settings.MotoHubSettings
 import io.motohub.android.i18n.MotoHubStrings
 import io.motohub.android.shizuku.ScreenOffMirror
 import io.motohub.android.tbox.TBoxEvent
+import io.motohub.android.tbox.TBoxLink
 import io.motohub.android.tbox.TBoxLinkResolver
 import io.motohub.android.tbox.TBoxModelProfile
+import io.motohub.android.tbox.TBoxWifiDirectConnector
 import io.motohub.android.tbox.TBoxWireLadder
 import io.motohub.android.tbox.TBoxTransportFamily
 import io.motohub.android.tbox.ProfileOverride
@@ -53,7 +57,6 @@ import io.motohub.android.tbox.TBoxSessionRegistry
 import io.motohub.android.tbox.TBoxStreamingLocks
 import io.motohub.android.tbox.TBoxVideoAreaSource
 import io.motohub.android.tbox.negotiateVideoConfiguration
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +132,7 @@ class ProjectionSessionService : Service() {
     @Volatile
     private var deliveryProbe = VideoDeliveryProbe()
     private val videoStreamStartRequested = AtomicBoolean(false)
+    private val recoveryStreamGate = RecoveryStreamGate()
     /**
      * Guards [startCapture] against duplicate concurrent starts. [mediaProjection] is
      * only assigned near the end of [startCapture] (after the T-Box handshake, which can
@@ -239,6 +243,7 @@ class ProjectionSessionService : Service() {
         if (stopping || !capturing.compareAndSet(false, true)) return
         hasReachedStreaming = false
         recoveryLoopGuard.reset()
+        recoveryStreamGate.resetSession()
         ProjectionRuntime.publish(ProjectionRuntimeState.Starting)
         // Deliberately not named after a family: this runs before the session handle is in hand,
         // so the only honest word here is the neutral one. "EasyConn" was wrong on every KOVE.
@@ -809,54 +814,117 @@ class ProjectionSessionService : Service() {
         }
         ProjectionEventLog.warning("WATCHDOG", "Mirroring recovery requested: $reason")
         recoveryJob = serviceScope.launch {
-            val deadline = SystemClock.elapsedRealtime() + RECOVERY_GIVE_UP_MILLIS
-            var attempt = 0
-            var lastFailure: String? = null
-            while (!stopping && SystemClock.elapsedRealtime() < deadline) {
-                attempt++
-                try {
-                    recoverTBoxStream(reason, attempt)
-                    // Absorb frames dropped while the transport was down before opening the
-                    // adaptive gate back up; a fast (<5s) recovery completes between two ticks.
-                    adaptiveVideoController.onLinkRecovered(encoder)
-                    backpressureGuard.onAccepted()
-                    transportUnavailable.set(false)
-                    recoveryRequested.set(false)
-                    encoder?.requestSyncFrame("mirroring T-Box stream recovered")
-                    ProjectionEventLog.record("WATCHDOG", "Mirroring T-Box stream recovered on attempt $attempt.")
-                    return@launch
-                } catch (cancelled: CancellationException) {
-                    recoveryRequested.set(false)
-                    throw cancelled
-                } catch (failure: Throwable) {
-                    ProjectionEventLog.warning(
-                        "WATCHDOG",
-                        "Mirroring recovery attempt $attempt failed: ${failure.message}"
-                    )
-                    lastFailure = failure.message
-                    ProjectionSourceHealth.noteTrouble(
-                        "Mirroring recovery attempt $attempt failed"
-                    )
-                    delay(RECOVERY_RETRY_MILLIS)
-                }
-            }
-            recoveryRequested.set(false)
-            if (!stopping) {
-                ProjectionSourceHealth.noteTrouble(
-                    "Mirroring recovery timed out after $attempt attempt(s)"
+            try {
+                runMirroringRecoveryLoop(
+                    giveUpMillis = RECOVERY_GIVE_UP_MILLIS,
+                    streamStartTimeoutSeconds = RECOVERY_STREAM_START_TIMEOUT_MS / 1_000L,
+                    adapter = object : MirroringRecoveryAdapter {
+                        override fun isStopping(): Boolean = stopping
+                        override fun nowMillis(): Long = SystemClock.elapsedRealtime()
+                        override fun currentLink(): TBoxLink? = tBoxHandle?.link
+                        override fun hasVisibleWindow(): Boolean = this@ProjectionSessionService.hasVisibleWindow()
+
+                        override suspend fun reconnectTransport(attempt: Int, dropLink: Boolean): TBoxLink? =
+                            recoverTBoxStream(reason, attempt, dropLink)
+
+                        override suspend fun awaitStreamActive(): RecoveryStreamOutcome {
+                            val transport = tBoxHandle?.transport
+                            return recoveryStreamGate.awaitStreamActive(
+                                timeoutMillis = RECOVERY_STREAM_START_TIMEOUT_MS,
+                                hasStreamingEvidence = { transport?.hasDashPulledVideo() == true }
+                            )
+                        }
+
+                        override fun onPullsObservedWithoutStreamStart() {
+                            videoStreamStartRequested.set(true)
+                            adaptiveVideoController.onStreamStarted(encoder)
+                            ProjectionEventLog.record(
+                                "WATCHDOG",
+                                "Dashboard began pulling video without re-sending STREAM_START; " +
+                                    "treating recovery as active."
+                            )
+                        }
+
+                        override fun onRecovered(attempt: Int) {
+                            // Absorb frames dropped while the transport was down before opening the
+                            // adaptive gate back up; a fast (<5s) recovery completes between two ticks.
+                            adaptiveVideoController.onLinkRecovered(encoder)
+                            backpressureGuard.onAccepted()
+                            transportUnavailable.set(false)
+                            recoveryRequested.set(false)
+                            encoder?.requestSyncFrame("mirroring T-Box stream recovered")
+                            ProjectionEventLog.record(
+                                "WATCHDOG",
+                                "Mirroring T-Box stream recovered on attempt $attempt."
+                            )
+                        }
+
+                        override fun onAttemptFailed(attempt: Int, message: String) {
+                            ProjectionEventLog.warning(
+                                "WATCHDOG",
+                                "Mirroring recovery attempt $attempt failed: $message"
+                            )
+                            ProjectionSourceHealth.noteTrouble(
+                                "Mirroring recovery attempt $attempt failed"
+                            )
+                        }
+
+                        override fun onSilentAttempt(attempt: Int, message: String) {
+                            ProjectionEventLog.warning(
+                                "WATCHDOG",
+                                "Mirroring recovery attempt $attempt connected without video: $message"
+                            )
+                        }
+
+                        override fun onKeptSilentSessionAfterRetry(attempt: Int) {
+                            ProjectionEventLog.warning(
+                                "WATCHDOG",
+                                "Mirroring recovery attempt $attempt stayed silent for " +
+                                    "${RECOVERY_STREAM_START_TIMEOUT_MS / 1_000L}s after retry; " +
+                                    "keeping the connected session open rather than looping."
+                            )
+                        }
+
+                        override fun onCancelPending() {
+                            recoveryStreamGate.cancelPending()
+                        }
+
+                        override fun onTimedOut(attempts: Int, lastFailure: String?) {
+                            recoveryRequested.set(false)
+                            ProjectionSourceHealth.noteTrouble(
+                                "Mirroring recovery timed out after $attempts attempt(s)"
+                            )
+                            val message = "Mirroring recovery timed out after " +
+                                "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempts attempt(s))."
+                            fail(
+                                message,
+                                shown = message + lastFailure?.let { " Last attempt: $it" }.orEmpty()
+                            )
+                        }
+
+                        override suspend fun delayRetry() {
+                            delay(RECOVERY_RETRY_MILLIS)
+                        }
+                    }
                 )
-                val message = "Mirroring recovery timed out after " +
-                    "${RECOVERY_GIVE_UP_MILLIS / 1_000L} seconds ($attempt attempt(s))."
-                fail(message, shown = message + lastFailure?.let { " Last attempt: $it" }.orEmpty())
+            } finally {
+                recoveryRequested.set(false)
             }
         }
     }
 
-    private suspend fun recoverTBoxStream(reason: String, attempt: Int) {
+    private fun hasVisibleWindow(): Boolean {
+        val state = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(state)
+        return !TBoxWifiDirectConnector.hasNoVisibleWindow(state.importance)
+    }
+
+    private suspend fun recoverTBoxStream(reason: String, attempt: Int, dropLink: Boolean): TBoxLink {
         val previousHandle = tBoxHandle ?: error("No T-Box session is available for recovery")
         ProjectionEventLog.record(
             "WATCHDOG",
-            "Reconnecting mirroring EasyConn, attempt=$attempt, reason=$reason."
+            "Reconnecting mirroring EasyConn, attempt=$attempt, reason=$reason" +
+                if (dropLink) " (rebuilding Wi-Fi Direct link)." else "."
         )
         transportEventsJob?.cancel()
         networkEventsJob?.cancel()
@@ -867,21 +935,25 @@ class ProjectionSessionService : Service() {
         previousHandle.transport.stop()
         videoStreamStartRequested.set(false)
         backpressureGuard.onAccepted()
-        // Kept, not dropped: the recovery below reuses this very link, and on Wi-Fi Direct
-        // releasing the group here is what made the rejoin impossible (see the retained-link
-        // note on TBoxSessionRegistry).
-        TBoxSessionRegistry.clear(previousHandle, retainLinkForRecovery = true)
-        recoveryKeptLink = true
+        // Keep the link on the first pass for fast reconnects; drop a locally owned Wi-Fi Direct
+        // group only after a silent reconnect proved the reused link was wedged and a visible
+        // window allows forming a fresh one.
+        TBoxSessionRegistry.clear(previousHandle, retainLinkForRecovery = !dropLink)
+        recoveryKeptLink = !dropLink
+        if (dropLink) {
+            delay(ESCALATED_LINK_SETTLE_MS)
+        }
 
         val link = TBoxLinkResolver.reacquire(
             applicationContext,
             previousHandle.networkConnector,
             previousHandle.motorcycle,
             NETWORK_REJOIN_WAIT_MILLIS,
-            previousHandle.link,
+            if (dropLink) null else previousHandle.link,
             attempt
         )
         TBoxSessionRegistry.retainRecoveryLink(link)
+        recoveryKeptLink = true
         previousHandle.transport.configureProtocolProfile(
             TBoxModelProfile.resolve(
                 previousHandle.motorcycle.modelId,
@@ -897,8 +969,10 @@ class ProjectionSessionService : Service() {
         TBoxSessionRegistry.install(recoveredHandle)
         recoveryKeptLink = false
         TBoxSessionRegistry.claim(SESSION_CONSUMER)
+        recoveryStreamGate.beginRecoveryAttempt()
         observeActiveSession(recoveredHandle)
         recoveredHandle.transport.start(host).getOrThrow()
+        return link
     }
 
     private fun observeActiveSession(handle: TBoxSessionHandle) {
@@ -916,13 +990,22 @@ class ProjectionSessionService : Service() {
                         )
                     }
                     TBoxEvent.VideoStreamStart -> {
+                        recoveryStreamGate.onStreamStarted()
                         adaptiveVideoController.onStreamStarted(encoder)
                         videoStreamStartRequested.set(true)
                         encoder?.requestSyncFrame("TFT consumer requested mirroring video")
                     }
                     is TBoxEvent.Warning -> ProjectionEventLog.record("T-BOX", event.message)
-                    is TBoxEvent.FatalError -> onTBoxFailureEvent("T-Box error: ${event.message}")
-                    TBoxEvent.Stopped -> onTBoxFailureEvent("The T-Box ended the session.")
+                    is TBoxEvent.FatalError -> {
+                        val message = "T-Box error: ${event.message}"
+                        recoveryStreamGate.onTransportFailed(message)
+                        onTBoxFailureEvent(message)
+                    }
+                    TBoxEvent.Stopped -> {
+                        val message = "The T-Box ended the session."
+                        recoveryStreamGate.onTransportFailed(message)
+                        onTBoxFailureEvent(message)
+                    }
                     is TBoxEvent.VideoArea -> Unit
                     is TBoxEvent.Touch -> Unit
                 }
@@ -931,7 +1014,9 @@ class ProjectionSessionService : Service() {
         networkEventsJob = serviceScope.launch {
             handle.networkConnector.events.collect { event ->
                 if (event is TBoxNetworkEvent.Lost && !stopping) {
-                    onTBoxFailureEvent("T-Box Wi-Fi connection lost.", linkLost = true)
+                    val message = "T-Box Wi-Fi connection lost."
+                    recoveryStreamGate.onTransportFailed(message)
+                    onTBoxFailureEvent(message, linkLost = true)
                 }
             }
         }
@@ -941,8 +1026,10 @@ class ProjectionSessionService : Service() {
         p2pGroupWatcher?.close()
         p2pGroupWatcher = (handle.link as? io.motohub.android.tbox.TBoxLink.WifiDirect)?.watchGroupLost {
             if (!stopping) {
+                val message = "The Wi-Fi Direct group with the dash was lost."
+                recoveryStreamGate.onTransportFailed(message)
                 serviceScope.launch {
-                    onTBoxFailureEvent("The Wi-Fi Direct group with the dash was lost.", linkLost = true)
+                    onTBoxFailureEvent(message, linkLost = true)
                 }
             }
         }
@@ -970,6 +1057,7 @@ class ProjectionSessionService : Service() {
         hasReachedStreaming = false
         handshakeLinkLostReason.set(null)
         videoStreamStartRequested.set(false)
+        recoveryStreamGate.resetSession()
         recoveryLoopGuard.reset()
         mainHandler.removeCallbacks(autoDimRunnable)
         if (::displayDimmer.isInitialized) {
@@ -1164,6 +1252,9 @@ class ProjectionSessionService : Service() {
         private const val NETWORK_REJOIN_WAIT_MILLIS = 75_000L
         private const val RECOVERY_RETRY_MILLIS = 5_000L
         private const val RECOVERY_GIVE_UP_MILLIS = 120_000L
+        private const val RECOVERY_STREAM_START_TIMEOUT_MS =
+            AdaptiveVideoPolicy.STARTUP_LOSS_GATE_TIMEOUT_MS
+        private const val ESCALATED_LINK_SETTLE_MS = 1_500L
 
         /**
          * Returns false when Android refuses the start instead of letting the refusal crash the
