@@ -468,7 +468,6 @@ class ProjectionSessionService : Service() {
             adaptiveJob = serviceScope.launch {
                 while (!stopping) {
                     delay(ADAPTIVE_TICK_MS)
-                    streamingLocks.renewWakeLockIfNeeded()
                     adaptiveVideoController.onTick(
                         encoder = encoder,
                         linkDown = transportUnavailable.get() || recoveryRequested.get(),

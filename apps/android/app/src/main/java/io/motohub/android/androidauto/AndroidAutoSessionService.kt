@@ -92,7 +92,12 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
     @Volatile private var recoveryKeptLink = false
     private var androidAutoReattachJob: Job? = null
     private var networkLossJob: Job? = null
-    private val streamingLocks = TBoxStreamingLocks(this, "Android Auto")
+    private val streamingLocks = TBoxStreamingLocks(
+        context = this,
+        logTag = "Android Auto",
+        holdCpuWakeLock = true,
+        cpuWakeLockTagSuffix = "AndroidAuto"
+    )
     private var mediaButtonBridge: MediaButtonBridge? = null
     private var simulatorHandlebarBridge: SimulatorHandlebarBridge? = null
     private var externalInputDeviceLog: ExternalInputDeviceLog? = null
@@ -1171,7 +1176,6 @@ class AndroidAutoSessionService : Service(), AndroidAutoPreviewController {
         watchdogJob = serviceScope.launch {
             while (!stopping) {
                 delay(WATCHDOG_TICK_MS)
-                streamingLocks.renewWakeLockIfNeeded()
                 adaptiveVideoController.onTick(
                     encoder = encoder,
                     linkDown = transportUnavailable.get() || recoveryRequested.get(),

@@ -84,14 +84,12 @@ class TBoxStreamingLocksTest {
     }
 
     @Test
-    fun `acquire acquires both wifi locks and cpu wake lock with configured lease`() {
+    fun `mirroring acquires wifi locks only and does not hold a cpu wake lock by default`() {
         val backend = FakeBackend()
         val records = mutableListOf<String>()
         val locks = TBoxStreamingLocks(
             logTag = "Mirroring",
             backend = backend,
-            wakeLockRenewal = WakeLockRenewalPolicy(leaseDurationMillis = 4_000L, renewAfterMillis = 3_000L),
-            clock = { 1_000L },
             logRecord = { records.add(it) },
             logWarning = { _, _ -> }
         )
@@ -104,60 +102,39 @@ class TBoxStreamingLocksTest {
         assertEquals(1, backend.highPerfLocks.size)
         assertEquals("MOTO-HUB:Mirroring:high-performance", backend.highPerfLocks.single().tag)
         assertTrue(backend.highPerfLocks.single().isHeld)
-        assertEquals(1, backend.cpuLocks.size)
-        assertEquals("Mirroring", backend.cpuLocks.single().tagSuffix)
-        assertTrue(backend.cpuLocks.single().isHeld)
-        assertEquals(listOf(4_000L), backend.cpuLocks.single().acquiredTimeouts)
+        assertTrue(backend.cpuLocks.isEmpty())
         assertEquals(listOf("Mirroring Wi-Fi streaming locks acquired."), records)
     }
 
     @Test
-    fun `renewWakeLockIfNeeded is a no-op before acquire, before threshold, and after release`() {
+    fun `android auto acquires wifi locks and 4h capped cpu wake lock with preserved tag and acquisition log`() {
         val backend = FakeBackend()
         val records = mutableListOf<String>()
         val locks = TBoxStreamingLocks(
             logTag = "Android Auto",
             backend = backend,
-            wakeLockRenewal = WakeLockRenewalPolicy(leaseDurationMillis = 4_000L, renewAfterMillis = 3_000L),
-            clock = { 1_000L },
+            holdCpuWakeLock = true,
+            cpuWakeLockTagSuffix = "AndroidAuto",
             logRecord = { records.add(it) },
             logWarning = { _, _ -> }
         )
 
-        locks.renewWakeLockIfNeeded(10_000L)
-        assertTrue(backend.cpuLocks.isEmpty())
-
         locks.acquire()
-        locks.renewWakeLockIfNeeded(3_999L)
-        assertEquals(listOf(4_000L), backend.cpuLocks.single().acquiredTimeouts)
 
-        locks.renewWakeLockIfNeeded(4_000L)
-        assertEquals(listOf(4_000L, 4_000L), backend.cpuLocks.single().acquiredTimeouts)
-        assertTrue(records.any { it.contains("CPU wake lock renewed") })
-
-        locks.release()
-        locks.renewWakeLockIfNeeded(10_000L)
-        assertEquals(listOf(4_000L, 4_000L), backend.cpuLocks.single().acquiredTimeouts)
-    }
-
-    @Test
-    fun `renewWakeLockIfNeeded re-acquires early if OS dropped the wake lock`() {
-        val backend = FakeBackend()
-        val locks = TBoxStreamingLocks(
-            logTag = "Mirroring",
-            backend = backend,
-            wakeLockRenewal = WakeLockRenewalPolicy(leaseDurationMillis = 4_000L, renewAfterMillis = 3_000L),
-            clock = { 1_000L },
-            logRecord = {},
-            logWarning = { _, _ -> }
-        )
-
-        locks.acquire()
-        backend.cpuLocks.single().isHeld = false
-
-        locks.renewWakeLockIfNeeded(1_500L)
+        assertEquals(1, backend.cpuLocks.size)
+        assertEquals("AndroidAuto", backend.cpuLocks.single().tagSuffix)
         assertTrue(backend.cpuLocks.single().isHeld)
-        assertEquals(listOf(4_000L, 4_000L), backend.cpuLocks.single().acquiredTimeouts)
+        assertEquals(
+            listOf(TBoxStreamingLocks.DEFAULT_CPU_WAKE_LOCK_TIMEOUT_MS),
+            backend.cpuLocks.single().acquiredTimeouts
+        )
+        assertEquals(
+            listOf(
+                "Android Auto Wi-Fi streaming locks acquired.",
+                "Android Auto CPU wake lock acquired (4h ceiling)."
+            ),
+            records
+        )
     }
 
     @Test
@@ -167,9 +144,10 @@ class TBoxStreamingLocksTest {
             throwOnLowLatencyRelease = true
         )
         val locks = TBoxStreamingLocks(
-            logTag = "Mirroring",
+            logTag = "Android Auto",
             backend = backend,
-            clock = { 1_000L },
+            holdCpuWakeLock = true,
+            cpuWakeLockTagSuffix = "AndroidAuto",
             logRecord = {},
             logWarning = { _, _ -> }
         )
@@ -185,13 +163,14 @@ class TBoxStreamingLocksTest {
     }
 
     @Test
-    fun `wifi lock failure still acquires cpu wake lock and release allows clean re-acquire`() {
+    fun `wifi lock failure still acquires cpu wake lock when enabled and release allows clean re-acquire`() {
         val backend = FakeBackend(throwOnLowLatencyCreate = true)
         val warnings = mutableListOf<String>()
         val locks = TBoxStreamingLocks(
-            logTag = "Mirroring",
+            logTag = "Android Auto",
             backend = backend,
-            clock = { 1_000L },
+            holdCpuWakeLock = true,
+            cpuWakeLockTagSuffix = "AndroidAuto",
             logRecord = {},
             logWarning = { msg, _ -> warnings.add(msg) }
         )
@@ -210,5 +189,26 @@ class TBoxStreamingLocksTest {
         assertTrue(backend.lowLatencyLocks.single().isHeld)
         assertEquals(2, backend.cpuLocks.size)
         assertTrue(backend.cpuLocks.last().isHeld)
+    }
+
+    @Test
+    fun `cpu wake lock failure warns once without disrupting wifi locks`() {
+        val backend = FakeBackend(throwOnCpuCreate = true)
+        val warnings = mutableListOf<String>()
+        val locks = TBoxStreamingLocks(
+            logTag = "Android Auto",
+            backend = backend,
+            holdCpuWakeLock = true,
+            cpuWakeLockTagSuffix = "AndroidAuto",
+            logRecord = {},
+            logWarning = { msg, _ -> warnings.add(msg) }
+        )
+
+        locks.acquire()
+
+        assertEquals(1, warnings.size)
+        assertTrue(warnings.single().contains("CPU wake lock unavailable"))
+        assertTrue(backend.lowLatencyLocks.single().isHeld)
+        assertTrue(backend.highPerfLocks.single().isHeld)
     }
 }

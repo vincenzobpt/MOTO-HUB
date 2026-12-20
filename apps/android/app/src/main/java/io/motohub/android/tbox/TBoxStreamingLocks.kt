@@ -6,40 +6,7 @@ package io.motohub.android.tbox
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.PowerManager
-import android.os.SystemClock
 import io.motohub.android.session.ProjectionEventLog
-
-/**
- * Tracks when a finite [PowerManager.PARTIAL_WAKE_LOCK] lease should be refreshed so long
- * motorcycle rides (4+ hours) never lose CPU wake protection mid-trip while still keeping a
- * bounded safety timeout if the process dies unexpectedly.
- */
-internal class WakeLockRenewalPolicy(
-    private val leaseDurationMillis: Long = DEFAULT_LEASE_MILLIS,
-    private val renewAfterMillis: Long = DEFAULT_RENEW_AFTER_MILLIS
-) {
-    private var acquiredAtMillis: Long? = null
-
-    val leaseMillis: Long get() = leaseDurationMillis
-
-    fun onAcquired(nowElapsedMillis: Long) {
-        acquiredAtMillis = nowElapsedMillis
-    }
-
-    fun onReleased() {
-        acquiredAtMillis = null
-    }
-
-    fun shouldRenew(nowElapsedMillis: Long): Boolean {
-        val last = acquiredAtMillis ?: return false
-        return nowElapsedMillis - last >= renewAfterMillis
-    }
-
-    companion object {
-        const val DEFAULT_LEASE_MILLIS = 4 * 60 * 60 * 1_000L
-        const val DEFAULT_RENEW_AFTER_MILLIS = 3 * 60 * 60 * 1_000L
-    }
-}
 
 internal interface ManagedWifiLock {
     val isHeld: Boolean
@@ -112,56 +79,50 @@ private class AndroidStreamingLockBackend(
 }
 
 /**
- * Keeps the phone Wi-Fi path and CPU awake while a T-Box video stream is active.
+ * Keeps the phone Wi-Fi path awake while a T-Box video stream is active, and optionally holds a
+ * finite [PowerManager.PARTIAL_WAKE_LOCK] for modes that need CPU wake protection (Android Auto,
+ * capped at 4 hours).
  *
- * Synchronized because `acquire()` runs on the main thread (`onStartCommand`) while
- * `renewWakeLockIfNeeded()` and `release()` run from `Dispatchers.IO` (`stopSession` /
- * periodic watchdog ticks).
+ * Synchronized because `acquire()` runs on the main thread (`onStartCommand`) while `release()`
+ * runs from `Dispatchers.IO` (`stopSession`) or `onDestroy()`.
  */
 class TBoxStreamingLocks internal constructor(
     private val logTag: String,
     private val backend: StreamingLockBackend,
-    private val wakeLockRenewal: WakeLockRenewalPolicy = WakeLockRenewalPolicy(),
-    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
+    private val holdCpuWakeLock: Boolean = false,
+    private val cpuWakeLockTagSuffix: String = logTag,
+    private val cpuWakeLockTimeoutMillis: Long = DEFAULT_CPU_WAKE_LOCK_TIMEOUT_MS,
     private val logRecord: (String) -> Unit = { ProjectionEventLog.record("NETWORK", it) },
     private val logWarning: (String, Throwable) -> Unit = { msg, err ->
         ProjectionEventLog.warning("NETWORK", msg, err)
     }
 ) {
-    constructor(context: Context, logTag: String) : this(
+    constructor(
+        context: Context,
+        logTag: String,
+        holdCpuWakeLock: Boolean = false,
+        cpuWakeLockTagSuffix: String = logTag
+    ) : this(
         logTag = logTag,
-        backend = AndroidStreamingLockBackend(context)
+        backend = AndroidStreamingLockBackend(context),
+        holdCpuWakeLock = holdCpuWakeLock,
+        cpuWakeLockTagSuffix = cpuWakeLockTagSuffix
     )
 
-    private var active = false
     private var lowLatencyLock: ManagedWifiLock? = null
     private var highPerformanceLock: ManagedWifiLock? = null
     private var cpuWakeLock: ManagedCpuWakeLock? = null
 
     @Synchronized
     fun acquire() {
-        active = true
         acquireWifiLocks()
-        acquireCpuWakeLock(clock(), renewal = false)
-    }
-
-    /**
-     * Extends the CPU partial wake lock before its 4-hour ceiling expires on long rides.
-     * Safe to call on every watchdog / adaptive tick; performs no IPC until renewal is due.
-     */
-    @Synchronized
-    fun renewWakeLockIfNeeded(nowElapsedMillis: Long = clock()) {
-        if (!active) return
-        val lock = cpuWakeLock
-        val needsRenew = lock == null || !lock.isHeld || wakeLockRenewal.shouldRenew(nowElapsedMillis)
-        if (!needsRenew) return
-        acquireCpuWakeLock(nowElapsedMillis, renewal = true)
+        if (holdCpuWakeLock) {
+            acquireCpuWakeLock()
+        }
     }
 
     @Synchronized
     fun release() {
-        active = false
-        wakeLockRenewal.onReleased()
         runCatching { if (cpuWakeLock?.isHeld == true) cpuWakeLock?.release() }
         runCatching { if (lowLatencyLock?.isHeld == true) lowLatencyLock?.release() }
         runCatching { if (highPerformanceLock?.isHeld == true) highPerformanceLock?.release() }
@@ -200,14 +161,14 @@ class TBoxStreamingLocks internal constructor(
         }
     }
 
-    private fun acquireCpuWakeLock(nowElapsedMillis: Long, renewal: Boolean) {
+    private fun acquireCpuWakeLock() {
         try {
-            val lock = cpuWakeLock ?: backend.createCpuWakeLock(logTag)?.also { cpuWakeLock = it }
+            val lock = cpuWakeLock
+                ?: backend.createCpuWakeLock(cpuWakeLockTagSuffix)?.also { cpuWakeLock = it }
                 ?: return
-            lock.acquire(wakeLockRenewal.leaseMillis)
-            wakeLockRenewal.onAcquired(nowElapsedMillis)
-            if (renewal) {
-                logRecord("$logTag CPU wake lock renewed for long session.")
+            if (!lock.isHeld) {
+                lock.acquire(cpuWakeLockTimeoutMillis)
+                logRecord("$logTag CPU wake lock acquired (${formatLease(cpuWakeLockTimeoutMillis)} ceiling).")
             }
         } catch (failure: Throwable) {
             logWarning(
@@ -215,5 +176,15 @@ class TBoxStreamingLocks internal constructor(
                 failure
             )
         }
+    }
+
+    private fun formatLease(millis: Long): String = when {
+        millis >= 3_600_000L && millis % 3_600_000L == 0L -> "${millis / 3_600_000L}h"
+        millis >= 60_000L && millis % 60_000L == 0L -> "${millis / 60_000L}m"
+        else -> "${millis}ms"
+    }
+
+    companion object {
+        const val DEFAULT_CPU_WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
     }
 }
