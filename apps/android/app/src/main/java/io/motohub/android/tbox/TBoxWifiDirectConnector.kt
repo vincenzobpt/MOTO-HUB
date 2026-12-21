@@ -21,6 +21,8 @@ import android.os.Looper
 import android.os.Process
 import io.motohub.android.feature.settings.MotoHubSettings
 import io.motohub.android.session.MotorcycleProfile
+import io.motohub.android.i18n.MotoHubStrings
+import io.motohub.android.net.WifiJoinHold
 import io.motohub.android.session.ProjectionEventLog
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -71,6 +73,14 @@ class TBoxWifiDirectConnector(
 
     suspend fun connect(profile: MotorcycleProfile): Result<TBoxLink.WifiDirect> =
         withContext(Dispatchers.IO) {
+            // A Wi-Fi Direct join can take the phone off its Wi-Fi too (WifiJoinHold).
+            if (WifiJoinHold.isHeld) {
+                WifiJoinHold.noteDeferredJoin()
+                log("Wi-Fi Direct join to ${profile.ssid} not started: an app update is downloading.")
+                return@withContext Result.failure(
+                    IllegalStateException(MotoHubStrings.get(WifiJoinHold.JOIN_REFUSED_MESSAGE))
+                )
+            }
             // Before the framework, not after: a process without NEARBY_WIFI_DEVICES gets the same
             // bare "internal error" from discoverPeers() and connect() that a wedged P2P stack
             // gives, and no amount of retrying or state-clearing can tell the two apart or fix
@@ -115,7 +125,7 @@ class TBoxWifiDirectConnector(
                     outcome.await()
                 }.getOrThrow()
                 handedOff = true
-                onJoinSucceeded(footprint) {
+                onJoinSucceeded(footprint, quirkStore) {
                     stopDiscoveryAfterJoin(manager, channel)
                 }
                 Result.success(link)
@@ -554,6 +564,8 @@ class TBoxWifiDirectConnector(
 
             override fun isOutcomeCompleted(): Boolean = outcome.isCompleted
 
+            override fun hasVisibleWindow(): Boolean = !hasNoVisibleWindow(processImportance())
+
             override suspend fun delayBeforeRetry() {
                 delay(CONNECT_RETRY_DELAY_MS)
             }
@@ -644,7 +656,47 @@ class TBoxWifiDirectConnector(
                 appContext.getSharedPreferences(P2P_QUIRK_PREFERENCES, Context.MODE_PRIVATE)
                     .edit()
                     .remove(KEY_PEER_LIST_CLEARED_BUILD)
+                    .remove(KEY_KEPT_DISCOVERY_TIMEOUT_COUNT)
+                    .remove(KEY_KEPT_DISCOVERY_TIMEOUT_BUILD)
                     .putString(KEY_KEPT_DISCOVERY_FAILED_BUILD, Build.FINGERPRINT)
+                    .apply()
+            }
+        }
+
+        override fun recordKeptDiscoveryTimeout(): Boolean = runCatching {
+            val prefs = appContext.getSharedPreferences(P2P_QUIRK_PREFERENCES, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_KEPT_DISCOVERY_FAILED_BUILD, null) == Build.FINGERPRINT) {
+                return true
+            }
+            val currentCount = if (prefs.getString(KEY_KEPT_DISCOVERY_TIMEOUT_BUILD, null) == Build.FINGERPRINT) {
+                prefs.getInt(KEY_KEPT_DISCOVERY_TIMEOUT_COUNT, 0)
+            } else {
+                0
+            }
+            val nextCount = currentCount + 1
+            if (nextCount >= KEPT_DISCOVERY_TIMEOUT_THRESHOLD) {
+                prefs.edit()
+                    .remove(KEY_PEER_LIST_CLEARED_BUILD)
+                    .remove(KEY_KEPT_DISCOVERY_TIMEOUT_COUNT)
+                    .remove(KEY_KEPT_DISCOVERY_TIMEOUT_BUILD)
+                    .putString(KEY_KEPT_DISCOVERY_FAILED_BUILD, Build.FINGERPRINT)
+                    .apply()
+                true
+            } else {
+                prefs.edit()
+                    .putString(KEY_KEPT_DISCOVERY_TIMEOUT_BUILD, Build.FINGERPRINT)
+                    .putInt(KEY_KEPT_DISCOVERY_TIMEOUT_COUNT, nextCount)
+                    .apply()
+                false
+            }
+        }.getOrDefault(false)
+
+        override fun resetKeptDiscoveryTimeouts() {
+            runCatching {
+                appContext.getSharedPreferences(P2P_QUIRK_PREFERENCES, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_KEPT_DISCOVERY_TIMEOUT_COUNT)
+                    .remove(KEY_KEPT_DISCOVERY_TIMEOUT_BUILD)
                     .apply()
             }
         }
@@ -1202,6 +1254,8 @@ class TBoxWifiDirectConnector(
         fun isPeerListClearedOnStopRemembered(): Boolean
         fun rememberPeerListClearedOnStop()
         fun markKeptDiscoveryFailed()
+        fun recordKeptDiscoveryTimeout(): Boolean
+        fun resetKeptDiscoveryTimeouts()
     }
 
     internal interface P2pRoundAdapter {
@@ -1214,6 +1268,7 @@ class TBoxWifiDirectConnector(
         suspend fun logRejectionDiagnostics(address: String?)
         fun onOutcomeFailed(message: String)
         fun isOutcomeCompleted(): Boolean
+        fun hasVisibleWindow(): Boolean = true
         suspend fun delayBeforeRetry()
         fun log(message: String)
     }
@@ -1375,6 +1430,9 @@ class TBoxWifiDirectConnector(
         private const val P2P_QUIRK_PREFERENCES = "tbox_wifi_direct_quirks"
         private const val KEY_PEER_LIST_CLEARED_BUILD = "peer_list_cleared_on_stop_build"
         private const val KEY_KEPT_DISCOVERY_FAILED_BUILD = "kept_discovery_failed_build"
+        private const val KEY_KEPT_DISCOVERY_TIMEOUT_COUNT = "kept_discovery_timeout_count"
+        private const val KEY_KEPT_DISCOVERY_TIMEOUT_BUILD = "kept_discovery_timeout_build"
+        internal const val KEPT_DISCOVERY_TIMEOUT_THRESHOLD = 2
 
         /**
          * Whether [runAttemptJoin] should stop peer discovery before issuing `connect()`.
@@ -1424,10 +1482,12 @@ class TBoxWifiDirectConnector(
             keptDiscoveryForQuirk: Boolean,
             attempt: Int,
             hasAddressPeer: Boolean,
-            connectReason: Int?
+            connectReason: Int?,
+            hasVisibleWindow: Boolean = true
         ): Boolean = keptDiscoveryForQuirk &&
             attempt == 0 &&
             hasAddressPeer &&
+            hasVisibleWindow &&
             connectReason != null &&
             connectReason != WifiP2pManager.BUSY
 
@@ -1443,8 +1503,12 @@ class TBoxWifiDirectConnector(
 
         internal fun onJoinSucceeded(
             footprint: P2pJoinFootprint,
+            quirkStore: P2pQuirkStore? = null,
             stopDiscoveryFireAndForget: () -> Unit
         ) {
+            if (footprint.keptDiscoveryForQuirk) {
+                quirkStore?.resetKeptDiscoveryTimeouts()
+            }
             if (shouldStopDiscoveryAfterJoin(footprint.keptDiscoveryForQuirk, footprint.discoveryLeftRunning)) {
                 stopDiscoveryFireAndForget()
                 footprint.discoveryLeftRunning = false
@@ -1456,12 +1520,24 @@ class TBoxWifiDirectConnector(
             quirkStore: P2pQuirkStore,
             log: (String) -> Unit
         ) {
-            if (footprint.keptDiscoveryForQuirk) {
-                quirkStore.markKeptDiscoveryFailed()
+            if (!footprint.keptDiscoveryForQuirk) return
+            if (!footprint.everHadAWindow) {
                 log(
-                    "Wi-Fi Direct join timed out while keeping discovery running; disabling the " +
-                        "kept-discovery quirk for this OS build so subsequent joins use the " +
-                        "standard path."
+                    "Wi-Fi Direct join timed out while keeping discovery running with no visible " +
+                        "window; keeping the kept-discovery quirk enabled."
+                )
+                return
+            }
+            if (quirkStore.recordKeptDiscoveryTimeout()) {
+                log(
+                    "Wi-Fi Direct join timed out $KEPT_DISCOVERY_TIMEOUT_THRESHOLD times in a row " +
+                        "while keeping discovery running; disabling the kept-discovery quirk for " +
+                        "this OS build so subsequent joins use the standard path."
+                )
+            } else {
+                log(
+                    "Wi-Fi Direct join timed out once while keeping discovery running; keeping the " +
+                        "quirk enabled unless the next join times out too."
                 )
             }
         }
@@ -1643,7 +1719,8 @@ class TBoxWifiDirectConnector(
                             keptDiscoveryForQuirk = keptDiscoveryForQuirk,
                             attempt = attempt,
                             hasAddressPeer = joinPeer != null,
-                            connectReason = reason
+                            connectReason = reason,
+                            hasVisibleWindow = adapter.hasVisibleWindow()
                         )
                         if (keptAttemptFailed) {
                             quirkStore.markKeptDiscoveryFailed()

@@ -462,6 +462,16 @@ class TBoxWifiDirectConnectorTest {
                 connectReason = android.net.wifi.p2p.WifiP2pManager.ERROR
             )
         )
+        // Android 16 background refusal without a visible window must never disable the quirk.
+        assertFalse(
+            TBoxWifiDirectConnector.shouldHandleKeptDiscoveryConnectFailure(
+                keptDiscoveryForQuirk = true,
+                attempt = 0,
+                hasAddressPeer = true,
+                connectReason = android.net.wifi.p2p.WifiP2pManager.ERROR,
+                hasVisibleWindow = false
+            )
+        )
     }
 
     @Test
@@ -491,6 +501,8 @@ class TBoxWifiDirectConnectorTest {
     ) : TBoxWifiDirectConnector.P2pQuirkStore {
         private var clearedBuild: String? = null
         private var failedBuild: String? = null
+        private var timeoutCount: Int = 0
+        private var timeoutBuild: String? = null
 
         override fun isPeerListClearedOnStopRemembered(): Boolean =
             failedBuild != buildFingerprint && clearedBuild == buildFingerprint
@@ -502,7 +514,27 @@ class TBoxWifiDirectConnectorTest {
 
         override fun markKeptDiscoveryFailed() {
             clearedBuild = null
+            timeoutCount = 0
+            timeoutBuild = null
             failedBuild = buildFingerprint
+        }
+
+        override fun recordKeptDiscoveryTimeout(): Boolean {
+            if (failedBuild == buildFingerprint) return true
+            val current = if (timeoutBuild == buildFingerprint) timeoutCount else 0
+            val next = current + 1
+            if (next >= TBoxWifiDirectConnector.KEPT_DISCOVERY_TIMEOUT_THRESHOLD) {
+                markKeptDiscoveryFailed()
+                return true
+            }
+            timeoutBuild = buildFingerprint
+            timeoutCount = next
+            return false
+        }
+
+        override fun resetKeptDiscoveryTimeouts() {
+            timeoutCount = 0
+            timeoutBuild = null
         }
     }
 
@@ -518,6 +550,7 @@ class TBoxWifiDirectConnectorTest {
         private val peersAfterStop: Collection<String>?,
         private val credentialsSupported: Boolean = true,
         private val refuseScan: Boolean = false,
+        private val visibleWindow: Boolean = true,
         private val onConnect: (TBoxWifiDirectConnector.P2pConnectMode, String?, Boolean) -> Int? =
             { _, _, _ -> null }
     ) : TBoxWifiDirectConnector.P2pRoundAdapter {
@@ -567,6 +600,8 @@ class TBoxWifiDirectConnectorTest {
         }
 
         override fun isOutcomeCompleted(): Boolean = outcomeError != null
+
+        override fun hasVisibleWindow(): Boolean = visibleWindow
 
         override suspend fun delayBeforeRetry() {
             delayCount++
@@ -671,13 +706,13 @@ class TBoxWifiDirectConnectorTest {
         }
 
     @Test
-    fun `flow prevents alternating failures when a kept-discovery join times out`() =
+    fun `flow requires two consecutive visible timeouts to disable kept-discovery and resets count on success`() =
         kotlinx.coroutines.runBlocking {
             val store = InMemoryQuirkStore()
             val peer = TBoxWifiDirectConnector.P2pDiscoveredPeer("aa:bb:cc:dd:ee:03")
 
             // Join 1: eviction detected -> remembers quirk and succeeds via credentials.
-            val fp1 = TBoxWifiDirectConnector.P2pJoinFootprint()
+            val fp1 = TBoxWifiDirectConnector.P2pJoinFootprint().apply { everHadAWindow = true }
             TBoxWifiDirectConnector.runAttemptJoin(
                 ssid = "DIRECT-go-CFMOTO-1234",
                 wpsPin = null,
@@ -687,24 +722,53 @@ class TBoxWifiDirectConnectorTest {
             )
             assertTrue(store.isPeerListClearedOnStopRemembered())
 
-            // Join 2: keeps discovery running, connect() is accepted, but no group forms -> 35s timeout.
-            val fp2 = TBoxWifiDirectConnector.P2pJoinFootprint()
-            val adapter2 = FakeP2pRoundAdapter(fp2, peer, emptyList())
+            // Single timeout (e.g. dash switched off after discovery) does NOT disable the quirk.
+            val fp2 = TBoxWifiDirectConnector.P2pJoinFootprint().apply { everHadAWindow = true }
             TBoxWifiDirectConnector.runAttemptJoin(
                 ssid = "DIRECT-go-CFMOTO-1234",
                 wpsPin = null,
                 footprint = fp2,
                 quirkStore = store,
-                adapter = adapter2
+                adapter = FakeP2pRoundAdapter(fp2, peer, emptyList())
             )
             assertTrue(fp2.keptDiscoveryForQuirk)
             TBoxWifiDirectConnector.onJoinTimedOut(fp2, store) {}
-            assertFalse(store.isPeerListClearedOnStopRemembered())
+            assertTrue(store.isPeerListClearedOnStopRemembered())
 
-            // Join 3 & Join 4: eviction still happens on stop, but the failed-build marker keeps
-            // the standard credentials path active and never flips back to kept-discovery.
+            // A successful kept-discovery join resets the consecutive timeout count back to zero.
+            val fpSuccess = TBoxWifiDirectConnector.P2pJoinFootprint().apply { everHadAWindow = true }
+            TBoxWifiDirectConnector.runAttemptJoin(
+                ssid = "DIRECT-go-CFMOTO-1234",
+                wpsPin = null,
+                footprint = fpSuccess,
+                quirkStore = store,
+                adapter = FakeP2pRoundAdapter(fpSuccess, peer, emptyList())
+            )
+            TBoxWifiDirectConnector.onJoinSucceeded(fpSuccess, store) {}
+            assertTrue(store.isPeerListClearedOnStopRemembered())
+
+            // Two consecutive visible timeouts disable kept-discovery for the OS build.
+            repeat(2) { idx ->
+                val fpTimeout = TBoxWifiDirectConnector.P2pJoinFootprint().apply { everHadAWindow = true }
+                TBoxWifiDirectConnector.runAttemptJoin(
+                    ssid = "DIRECT-go-CFMOTO-1234",
+                    wpsPin = null,
+                    footprint = fpTimeout,
+                    quirkStore = store,
+                    adapter = FakeP2pRoundAdapter(fpTimeout, peer, emptyList())
+                )
+                assertTrue(fpTimeout.keptDiscoveryForQuirk)
+                TBoxWifiDirectConnector.onJoinTimedOut(fpTimeout, store) {}
+                if (idx == 0) {
+                    assertTrue(store.isPeerListClearedOnStopRemembered())
+                } else {
+                    assertFalse(store.isPeerListClearedOnStopRemembered())
+                }
+            }
+
+            // Subsequent joins stay on the standard credentials path and never flip back.
             repeat(2) {
-                val fp = TBoxWifiDirectConnector.P2pJoinFootprint()
+                val fp = TBoxWifiDirectConnector.P2pJoinFootprint().apply { everHadAWindow = true }
                 val adapter = FakeP2pRoundAdapter(fp, peer, emptyList())
                 val reason = TBoxWifiDirectConnector.runAttemptJoin(
                     ssid = "DIRECT-go-CFMOTO-1234",
@@ -724,6 +788,39 @@ class TBoxWifiDirectConnectorTest {
                 assertFalse(adapter.connectCalls[0].discoveryRunningAtCall)
                 assertFalse(store.isPeerListClearedOnStopRemembered())
             }
+        }
+
+    @Test
+    fun `flow does not disable kept-discovery on attempt 0 rejection or timeout without a visible window`() =
+        kotlinx.coroutines.runBlocking {
+            val store = InMemoryQuirkStore().apply { rememberPeerListClearedOnStop() }
+            val peer = TBoxWifiDirectConnector.P2pDiscoveredPeer("aa:bb:cc:dd:ee:07")
+            val footprint = TBoxWifiDirectConnector.P2pJoinFootprint().apply { everHadAWindow = false }
+            val adapter = FakeP2pRoundAdapter(
+                footprint = footprint,
+                peerToDiscover = peer,
+                peersAfterStop = emptyList(),
+                visibleWindow = false,
+                onConnect = { _, _, _ -> android.net.wifi.p2p.WifiP2pManager.ERROR }
+            )
+
+            val reason = TBoxWifiDirectConnector.runAttemptJoin(
+                ssid = "DIRECT-go-CFMOTO-1234",
+                wpsPin = null,
+                footprint = footprint,
+                quirkStore = store,
+                adapter = adapter
+            )
+
+            assertEquals(android.net.wifi.p2p.WifiP2pManager.ERROR, reason)
+            assertTrue(store.isPeerListClearedOnStopRemembered())
+
+            // Even if the background join later hits the 35s timeout without ever showing a window,
+            // the quirk remains intact.
+            repeat(2) {
+                TBoxWifiDirectConnector.onJoinTimedOut(footprint, store) {}
+            }
+            assertTrue(store.isPeerListClearedOnStopRemembered())
         }
 
     @Test
