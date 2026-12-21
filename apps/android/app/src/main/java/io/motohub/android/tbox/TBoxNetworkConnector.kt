@@ -1765,10 +1765,17 @@ class TBoxNetworkConnector(context: Context) {
         val connectedSsid = runCatching { normalizeSsid(wifiManager.connectionInfo?.ssid.orEmpty()) }
             .getOrDefault("")
         if (target.isEmpty() || !connectedSsid.equals(target, ignoreCase = true)) return null
-        val active = connectivityManager.activeNetwork ?: return null
-        val onWifi = connectivityManager.getNetworkCapabilities(active)
+        fun onWifi(network: Network) = connectivityManager.getNetworkCapabilities(network)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        return active.takeIf { onWifi && usableIpv4Addresses(it).isNotEmpty() }
+        connectivityManager.activeNetwork?.takeIf(::onWifi)?.let { active ->
+            return active.takeIf { usableIpv4Addresses(it).isNotEmpty() }
+        }
+        // A dash has no internet, so with mobile data on Android keeps that as the active network
+        // while its Wi-Fi sits on the dash all the same. Only when there is one Wi-Fi to mean.
+        @Suppress("DEPRECATION")
+        return connectivityManager.allNetworks
+            .filter { onWifi(it) && usableIpv4Addresses(it).isNotEmpty() }
+            .singleOrNull()
     }
 
     /**
