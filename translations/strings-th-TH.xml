@@ -722,6 +722,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">ปิดการใช้งานหน้าจอสัมผัส</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">ตัวควบคุมจังหวะเฟรมการมิเรอร์ (ทดลอง)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">ควบคุมจังหวะเฟรมการมิเรอร์ผ่าน GLES ก่อนการเข้ารหัส เพื่อให้ขีดจำกัดของโหมดพลังงาน ความร้อน และการเชื่อมต่อมีผลกับสตรีม GOP</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">วาดช่วงทางโค้งที่ตรวจพบด้วยสีที่แตกต่างบนแผนที่ TFT</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">เปิดใช้การบันทึกล็อก</string>

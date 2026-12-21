@@ -74,8 +74,10 @@ class ProjectionSessionService : Service() {
     @Volatile private var screenOff = false
     private var shizukuRecoveryJob: Job? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var framePacer: SurfaceFramePacer? = null
-    private var encoder: AvcEncoder? = null
+    private val captureLifecycleLock = Any()
+    private val pacerFallbackActive = AtomicBoolean(false)
+    @Volatile private var framePacer: SurfaceFramePacer? = null
+    @Volatile private var encoder: AvcEncoder? = null
     /** Set only on the JPEG-stills path; null for every dash that receives video. */
     private var jpegSource: JpegDisplaySource? = null
     private val adaptiveVideoController = AdaptiveVideoController(this, ::log)
@@ -454,22 +456,82 @@ class ProjectionSessionService : Service() {
                 activeEncoder.requestSyncFrame("TFT consumer already requested video")
             }
             val surface = activeEncoder.inputSurface ?: error("AVC encoder has no input surface")
+            val stoppedBeforeEncoder = synchronized(captureLifecycleLock) {
+                if (stopping) {
+                    true
+                } else {
+                    encoder = activeEncoder
+                    false
+                }
+            }
+            if (stoppedBeforeEncoder) {
+                activeEncoder.stop()
+                return
+            }
+            var activePacer: SurfaceFramePacer? = null
             val pacedSurface = if (MotoHubSettings.mirroringFramePacer(this)) {
+                var createdPacer: SurfaceFramePacer? = null
                 val pacer = SurfaceFramePacer(
                     outputSurface = surface,
                     width = profile.width,
                     height = profile.height,
                     maxFrameRate = profile.frameRate,
-                    onFailure = { failure ->
+                    onFallbackToDirect = { reason ->
                         serviceScope.launch {
-                            if (!stopping) fail("Mirroring frame pacer stopped: ${failure.message}")
+                            val failingPacer = createdPacer ?: return@launch
+                            fallbackFromFramePacerToDirect(
+                                reason = reason,
+                                pacer = failingPacer,
+                                activeEncoder = activeEncoder,
+                                encoderSurface = surface,
+                                profile = profile,
+                                modelProfile = modelProfile
+                            )
                         }
                     }
                 )
-                pacer.start()?.also {
-                    framePacer = pacer
+                createdPacer = pacer
+                val stoppedBeforePacer = synchronized(captureLifecycleLock) {
+                    if (stopping) {
+                        true
+                    } else {
+                        framePacer = pacer
+                        false
+                    }
+                }
+                if (stoppedBeforePacer) {
+                    pacer.release()
+                    return
+                }
+                val startedSurface = pacer.start()
+                if (stopping) {
+                    val ownedEncoder: AvcEncoder?
+                    synchronized(captureLifecycleLock) {
+                        if (framePacer === pacer) {
+                            framePacer = null
+                        }
+                        ownedEncoder = if (encoder === activeEncoder) {
+                            encoder = null
+                            activeEncoder
+                        } else {
+                            null
+                        }
+                    }
+                    pacer.release {
+                        ownedEncoder?.stop()
+                    }
+                    return
+                }
+                if (startedSurface != null) {
+                    activePacer = pacer
                     activeEncoder.setFrameCapListener { cap -> pacer.setFrameCap(cap) }
-                } ?: run {
+                    startedSurface
+                } else {
+                    synchronized(captureLifecycleLock) {
+                        if (framePacer === pacer) {
+                            framePacer = null
+                        }
+                    }
                     ProjectionEventLog.warning(
                         "ENCODER",
                         "Mirroring surface frame pacer unavailable; feeding capture display directly to encoder."
@@ -481,8 +543,11 @@ class ProjectionSessionService : Service() {
                 null
             }
 
-            encoder = activeEncoder
+            if (stopping) return
             openCaptureDisplay(pacedSurface ?: surface, profile, modelProfile)
+            if (!stopping) {
+                activePacer?.onCaptureAttached()
+            }
             ProjectionRuntime.publish(ProjectionRuntimeState.Streaming)
             ProjectionEventLog.record("SERVICE", "Android capture and streaming are active.")
             adaptiveJob?.cancel()
@@ -507,6 +572,67 @@ class ProjectionSessionService : Service() {
      * The display the dash is fed from, drawing into [surface]: the screen-sharing virtual display, or with the
      * phone's screen off the copy of the phone's screen Shizuku makes.
      */
+    private fun fallbackFromFramePacerToDirect(
+        reason: String,
+        pacer: SurfaceFramePacer,
+        activeEncoder: AvcEncoder,
+        encoderSurface: Surface,
+        profile: EncoderProfile,
+        modelProfile: TBoxModelProfile
+    ) {
+        val shouldFallback = synchronized(captureLifecycleLock) {
+            !stopping && framePacer === pacer && encoder === activeEncoder
+        }
+        if (!shouldFallback) return
+        if (!pacerFallbackActive.compareAndSet(false, true)) return
+        ProjectionEventLog.warning(
+            "ENCODER",
+            "Mirroring surface frame pacer failed ($reason); switching to direct encoder surface."
+        )
+        activeEncoder.setFrameCapListener(null)
+        if (!screenOff) {
+            runCatching { virtualDisplay?.setSurface(null) }
+        } else {
+            shizukuRecoveryJob?.cancel()
+            shizukuRecoveryJob = null
+            runCatching { shizukuMirror?.close() }
+            shizukuMirror = null
+        }
+        pacer.release {
+            serviceScope.launch {
+                try {
+                    val stillActive = synchronized(captureLifecycleLock) {
+                        if (framePacer === pacer) {
+                            framePacer = null
+                        }
+                        !stopping && encoder === activeEncoder
+                    }
+                    if (!stillActive) return@launch
+                    if (!screenOff) {
+                        val display = virtualDisplay
+                        if (display != null) {
+                            display.setSurface(encoderSurface)
+                        } else {
+                            openCaptureDisplay(encoderSurface, profile, modelProfile)
+                        }
+                    } else {
+                        openCaptureDisplay(encoderSurface, profile, modelProfile)
+                    }
+                    activeEncoder.requestSyncFrame("Mirroring fell back to direct encoder surface")
+                    ProjectionEventLog.record(
+                        "ENCODER",
+                        "Mirroring switched to direct encoder surface after pacer fallback."
+                    )
+                } catch (failure: Throwable) {
+                    if (!stopping) {
+                        fail("Mirroring fallback to direct encoder surface failed: ${failure.message}")
+                    }
+                } finally {
+                    pacerFallbackActive.set(false)
+                }
+            }
+        }
+    }
     private suspend fun openCaptureDisplay(surface: Surface, profile: EncoderProfile, modelProfile: TBoxModelProfile) {
         val dpi = modelProfile.virtualDisplayDpi ?: resources.displayMetrics.densityDpi
         if (!screenOff) {
@@ -795,10 +921,15 @@ class ProjectionSessionService : Service() {
         shizukuRecoveryJob = null
         shizukuMirror?.close()
         shizukuMirror = null
-        val pacerToRelease = framePacer
-        framePacer = null
-        val encoderToStop = encoder
-        encoder = null
+        pacerFallbackActive.set(false)
+        val pacerToRelease: SurfaceFramePacer?
+        val encoderToStop: AvcEncoder?
+        synchronized(captureLifecycleLock) {
+            pacerToRelease = framePacer
+            framePacer = null
+            encoderToStop = encoder
+            encoder = null
+        }
         if (pacerToRelease != null) {
             pacerToRelease.release {
                 encoderToStop?.stop()

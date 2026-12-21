@@ -719,6 +719,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">터치스크린 비활성화</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">미러링 프레임 페이서(실험적)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">인코딩 전에 GLES를 통해 미러링 프레임 속도를 조절해 전원 모드, 발열 및 연결 제한이 GOP 스트림에도 적용되도록 합니다</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">감지된 곡선 세그먼트를 TFT 맵에 고유한 색상으로 그립니다.</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">로깅 활성화</string>

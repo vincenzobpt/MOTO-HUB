@@ -722,6 +722,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">Deaktivovat dotykovou obrazovku</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Časovač snímků zrcadlení (experimentální)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Časuje snímky zrcadlení přes GLES před kódováním, aby se limity režimu napájení, teploty a spojení vztahovaly i na streamy GOP</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Vykreslit zjištěné zakřivené úseky odlišnou barvou na mapě TFT</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">Povolit zaznamenávání protokolu</string>

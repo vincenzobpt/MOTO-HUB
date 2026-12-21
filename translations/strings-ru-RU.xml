@@ -722,6 +722,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">Отключить сенсорный экран</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Регулятор кадров зеркалирования (экспериментально)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Регулирует частоту кадров зеркалирования через GLES до кодирования, чтобы ограничения режима питания, нагрева и связи применялись к потокам GOP</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Отображать обнаруженные участки поворотов отдельным цветом на карте TFT</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">Включить ведение журнала</string>

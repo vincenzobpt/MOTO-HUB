@@ -722,6 +722,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">Touchscreen uitschakelen</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Mirroring-framepacer (experimenteel)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Regelt mirroring-frames via GLES vóór het coderen zodat beperkingen voor energiemodus, temperatuur en verbinding ook gelden voor GOP-streams</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Herkende bochtige stukken op de TFT-kaart in een eigen kleur tekenen</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">Registratie inschakelen</string>

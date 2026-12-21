@@ -42,37 +42,38 @@ internal enum class DrawFailureOutcome {
     /** First failure in a streak: log once so the issue is visible without flooding logs. */
     LOG_FIRST_FAILURE,
 
-    /** Intermediate consecutive failure below the fatal threshold. */
+    /** Intermediate consecutive failure below the fallback threshold. */
     CONTINUE,
 
-    /** Reached [DrawFailureTracker.maxConsecutiveFailures]: fail the mirroring session. */
-    FAIL_SESSION,
+    /** Reached [DrawFailureTracker.maxConsecutiveFailures]: fall back to direct encoder surface. */
+    FALLBACK_TO_DIRECT,
 
-    /** Session failure was already triggered; ignore further draw errors during teardown. */
-    ALREADY_FAILED
+    /** Fallback was already triggered; ignore further draw errors during teardown. */
+    ALREADY_TRIGGERED
 }
 
 /**
  * Tracks consecutive EGL/GLES draw failures so an abandoned encoder surface or misbehaving GPU
- * driver fails loudly instead of silently freezing the dashboard on the last frame.
+ * driver triggers a clean fallback to the direct encoder surface instead of silently freezing the
+ * dashboard or ending the mirroring session.
  */
 internal class DrawFailureTracker(
     val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES
 ) {
     private var consecutiveFailures = 0
-    private var fatalReported = false
+    private var fallbackReported = false
 
     fun onSuccess() {
         consecutiveFailures = 0
     }
 
     fun onFailure(): DrawFailureOutcome {
-        if (fatalReported) return DrawFailureOutcome.ALREADY_FAILED
+        if (fallbackReported) return DrawFailureOutcome.ALREADY_TRIGGERED
         consecutiveFailures++
         return when {
             consecutiveFailures >= maxConsecutiveFailures -> {
-                fatalReported = true
-                DrawFailureOutcome.FAIL_SESSION
+                fallbackReported = true
+                DrawFailureOutcome.FALLBACK_TO_DIRECT
             }
             consecutiveFailures == 1 -> DrawFailureOutcome.LOG_FIRST_FAILURE
             else -> DrawFailureOutcome.CONTINUE
@@ -84,6 +85,38 @@ internal class DrawFailureTracker(
     companion object {
         const val DEFAULT_MAX_CONSECUTIVE_FAILURES = 5
     }
+}
+
+/**
+ * Tracks whether the pacer has rendered at least one frame to the encoder surface so a setup that
+ * succeeds without ever delivering a frame falls back to the direct encoder surface instead of
+ * leaving the dashboard black.
+ */
+internal class FirstFrameWatchdog {
+    private var firstFrameDrawn = false
+    private var timedOut = false
+
+    /** Records a successfully swapped frame; returns true only for the very first frame. */
+    @Synchronized
+    fun onFrameDrawn(): Boolean {
+        if (firstFrameDrawn) return false
+        firstFrameDrawn = true
+        return true
+    }
+
+    /** Returns true iff no frame has been drawn yet and this is the first timeout firing. */
+    @Synchronized
+    fun onTimeout(): Boolean {
+        if (firstFrameDrawn || timedOut) return false
+        timedOut = true
+        return true
+    }
+
+    @Synchronized
+    fun hasFirstFrame(): Boolean = firstFrameDrawn
+
+    @Synchronized
+    fun hasTimedOut(): Boolean = timedOut
 }
 
 /**
@@ -193,20 +226,38 @@ internal class FramePacerGate(private val maxFrameRate: Int) {
  * display frames before encoding and honours live [setFrameCap] updates (Power mode, thermal
  * throttling, link backoff) for both GOP and all-intra mirroring. Idle repeats remain handled by
  * `KEY_REPEAT_PREVIOUS_FRAME_AFTER` on the codec.
+ *
+ * If EGL setup fails or times out, no first frame renders within [firstFrameTimeoutMillis], or
+ * drawing fails repeatedly, the pacer signals [onFallbackToDirect] so the session switches back to
+ * the direct encoder surface instead of showing a black dashboard or dropping the session.
  */
 class SurfaceFramePacer(
     private val outputSurface: Surface,
     private val width: Int,
     private val height: Int,
     maxFrameRate: Int,
+    private val firstFrameTimeoutMillis: Long = FIRST_FRAME_TIMEOUT_MS,
     private val log: (String) -> Unit = { ProjectionEventLog.record("ENCODER", it) },
     private val logWarning: (String) -> Unit = { ProjectionEventLog.warning("ENCODER", it) },
-    private val onFailure: (Throwable) -> Unit = {}
+    private val onFallbackToDirect: (String) -> Unit = {}
 ) {
+    private enum class LifecycleState {
+        IDLE,
+        STARTING,
+        RUNNING,
+        RELEASING,
+        RELEASED
+    }
+
     private val gate = FramePacerGate(maxFrameRate)
     private val drawFailureTracker = DrawFailureTracker()
+    private val firstFrameWatchdog = FirstFrameWatchdog()
     private val released = AtomicBoolean(false)
     private val initStarted = AtomicBoolean(false)
+    private val fallbackTriggered = AtomicBoolean(false)
+    private val lifecycleLock = Any()
+    private var lifecycleState = LifecycleState.IDLE
+    private val releaseCallbacks = ArrayDeque<() -> Unit>()
     private val thread = HandlerThread("MotoHubMirrorPacer")
     private lateinit var handler: Handler
 
@@ -251,15 +302,27 @@ class SurfaceFramePacer(
         }
     }
 
+    private val firstFrameWatchdogRunnable = Runnable {
+        if (released.get()) return@Runnable
+        if (!firstFrameWatchdog.onTimeout()) return@Runnable
+        triggerFallback(
+            "no frames rendered within ${firstFrameTimeoutMillis}ms (in=$framesIn, drawn=$framesDrawn)"
+        )
+    }
+
     /**
-     * Initializes EGL/GLES and returns the [Surface] to hand to `VirtualDisplay`, or null if EGL
-     * setup failed or timed out (in which case the caller can safely fall back to the encoder
-     * surface directly without racing a queued `eglCreateWindowSurface`).
+     * Initializes EGL/GLES and returns the [Surface] to hand to `VirtualDisplay` / Shizuku mirror,
+     * or null if EGL setup failed, timed out, or [release] ran concurrently (in which case the
+     * caller can safely fall back to the encoder surface directly without racing a queued
+     * `eglCreateWindowSurface`).
      */
     fun start(): Surface? {
-        if (released.get()) return null
-        thread.start()
-        handler = Handler(thread.looper)
+        synchronized(lifecycleLock) {
+            if (released.get() || lifecycleState != LifecycleState.IDLE) return null
+            thread.start()
+            handler = Handler(thread.looper)
+            lifecycleState = LifecycleState.STARTING
+        }
         val latch = CountDownLatch(1)
         var createdSurface: Surface? = null
         val initRunnable = Runnable {
@@ -284,6 +347,7 @@ class SurfaceFramePacer(
                 }
                 surfaceTexture = st
                 createdSurface = Surface(st).also { inputSurface = it }
+                scheduleFirstFrameWatchdogOnGlThread()
                 log(
                     "Mirroring surface frame pacer ready (${width}x$height, " +
                         "cap=${gate.currentFrameCap()}fps)."
@@ -301,15 +365,44 @@ class SurfaceFramePacer(
             handler.removeCallbacks(initRunnable)
             if (initStarted.compareAndSet(false, true)) {
                 logWarning("Mirroring surface frame pacer timed out before EGL init started.")
-                thread.quitSafely()
+                finishReleaseOnGlThread()
                 return null
             }
             logWarning("Mirroring surface frame pacer timed out during EGL init; waiting for cleanup.")
             latch.await(RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            thread.quitSafely()
+            release()
             return null
         }
-        return createdSurface
+        val readySurface = synchronized(lifecycleLock) {
+            if (released.get() || lifecycleState != LifecycleState.STARTING || createdSurface == null) {
+                null
+            } else {
+                lifecycleState = LifecycleState.RUNNING
+                createdSurface
+            }
+        }
+        if (readySurface == null) {
+            release()
+            return null
+        }
+        return readySurface
+    }
+
+    /**
+     * Re-arms the first-frame watchdog once the capture display (`VirtualDisplay` or Shizuku
+     * mirror) is attached so slow display setup does not shorten the first-frame budget.
+     */
+    fun onCaptureAttached() {
+        if (released.get() || firstFrameWatchdog.hasFirstFrame()) return
+        val canPost = synchronized(lifecycleLock) {
+            !released.get() && lifecycleState == LifecycleState.RUNNING
+        }
+        if (!canPost) return
+        handler.post {
+            if (!released.get() && !firstFrameWatchdog.hasFirstFrame()) {
+                scheduleFirstFrameWatchdogOnGlThread()
+            }
+        }
     }
 
     /** Updates the live upstream frame cap (invoked by [AvcEncoder.setFrameCapListener]). */
@@ -323,51 +416,97 @@ class SurfaceFramePacer(
      * When [onComplete] is provided, cleanup runs asynchronously on the GL thread without blocking
      * the caller (important when called from main-thread service lifecycle callbacks) and invokes
      * [onComplete] once EGL has detached from [outputSurface], preserving the teardown order
-     * before [AvcEncoder.stop]. When [onComplete] is null, waits up to [RELEASE_TIMEOUT_MS] only
-     * if invoked off the main thread.
+     * before [AvcEncoder.stop] or direct-surface reattach. Concurrent callers during an active
+     * release are queued and notified once GL cleanup actually finishes.
      */
     fun release(onComplete: (() -> Unit)? = null) {
-        if (!released.compareAndSet(false, true)) {
-            onComplete?.invoke()
-            return
+        val waitLatch = if (onComplete == null && Looper.myLooper() != Looper.getMainLooper()) {
+            CountDownLatch(1)
+        } else {
+            null
         }
-        if (!::handler.isInitialized) {
-            onComplete?.invoke()
-            return
+        val callback: (() -> Unit)? = when {
+            onComplete != null -> onComplete
+            waitLatch != null -> ({ waitLatch.countDown() })
+            else -> null
         }
-        val latch = if (onComplete == null) CountDownLatch(1) else null
-        val posted = handler.post {
-            try {
-                handler.removeCallbacks(flushPending)
-                flushScheduled = false
-                if (framesIn > 0L || framesDrawn > 0L) {
-                    val framesDropped = (framesIn - framesDrawn).coerceAtLeast(0L)
-                    log(
-                        "Stopped mirroring surface frame pacer: in=$framesIn " +
-                            "drawn=$framesDrawn dropped=$framesDropped " +
-                            "(cap=${gate.currentFrameCap()}fps)."
-                    )
+
+        val shouldPostCleanup: Boolean
+        val runImmediately: Boolean
+        synchronized(lifecycleLock) {
+            released.set(true)
+            when (lifecycleState) {
+                LifecycleState.IDLE -> {
+                    lifecycleState = LifecycleState.RELEASED
+                    shouldPostCleanup = false
+                    runImmediately = true
                 }
-                cleanupOnGlThread()
-            } finally {
-                latch?.countDown()
-                if (onComplete != null) {
-                    thread.quitSafely()
-                    onComplete()
+                LifecycleState.RELEASED -> {
+                    shouldPostCleanup = false
+                    runImmediately = true
+                }
+                LifecycleState.RELEASING -> {
+                    if (callback != null) releaseCallbacks.addLast(callback)
+                    shouldPostCleanup = false
+                    runImmediately = false
+                }
+                LifecycleState.STARTING,
+                LifecycleState.RUNNING -> {
+                    lifecycleState = LifecycleState.RELEASING
+                    if (callback != null) releaseCallbacks.addLast(callback)
+                    shouldPostCleanup = true
+                    runImmediately = false
                 }
             }
         }
-        if (!posted) {
-            thread.quitSafely()
-            onComplete?.invoke()
+
+        if (runImmediately) {
+            callback?.invoke()
             return
         }
-        if (onComplete == null) {
-            if (Looper.myLooper() != Looper.getMainLooper()) {
-                latch?.await(RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+
+        if (shouldPostCleanup) {
+            val posted = handler.post {
+                try {
+                    handler.removeCallbacks(firstFrameWatchdogRunnable)
+                    handler.removeCallbacks(flushPending)
+                    flushScheduled = false
+                    if (framesIn > 0L || framesDrawn > 0L) {
+                        val framesDropped = (framesIn - framesDrawn).coerceAtLeast(0L)
+                        log(
+                            "Stopped mirroring surface frame pacer: in=$framesIn " +
+                                "drawn=$framesDrawn dropped=$framesDropped " +
+                                "(cap=${gate.currentFrameCap()}fps)."
+                        )
+                    }
+                    cleanupOnGlThread()
+                } finally {
+                    finishReleaseOnGlThread()
+                }
             }
-            thread.quitSafely()
+            if (!posted) {
+                finishReleaseOnGlThread()
+            }
         }
+
+        waitLatch?.await(RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun finishReleaseOnGlThread() {
+        val callbacks: List<() -> Unit>
+        synchronized(lifecycleLock) {
+            lifecycleState = LifecycleState.RELEASED
+            callbacks = releaseCallbacks.toList()
+            releaseCallbacks.clear()
+        }
+        thread.quitSafely()
+        callbacks.forEach { it() }
+    }
+
+    private fun scheduleFirstFrameWatchdogOnGlThread() {
+        if (released.get() || firstFrameWatchdog.hasFirstFrame() || firstFrameTimeoutMillis <= 0L) return
+        handler.removeCallbacks(firstFrameWatchdogRunnable)
+        handler.postDelayed(firstFrameWatchdogRunnable, firstFrameTimeoutMillis)
     }
 
     private fun onFrameAvailable() {
@@ -429,6 +568,9 @@ class SurfaceFramePacer(
         if (EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
             framesDrawn++
             drawFailureTracker.onSuccess()
+            if (firstFrameWatchdog.onFrameDrawn()) {
+                handler.removeCallbacks(firstFrameWatchdogRunnable)
+            }
         } else {
             recordDrawFailure("eglSwapBuffers failed (0x${Integer.toHexString(EGL14.eglGetError())})")
         }
@@ -440,18 +582,28 @@ class SurfaceFramePacer(
             DrawFailureOutcome.LOG_FIRST_FAILURE ->
                 logWarning(
                     "Mirroring surface frame pacer draw failed ($detail); " +
-                        "failing session after ${drawFailureTracker.maxConsecutiveFailures} consecutive failures."
+                        "falling back to direct encoder surface after " +
+                        "${drawFailureTracker.maxConsecutiveFailures} consecutive failures."
                 )
             DrawFailureOutcome.CONTINUE,
-            DrawFailureOutcome.ALREADY_FAILED -> Unit
-            DrawFailureOutcome.FAIL_SESSION -> {
-                val message =
-                    "Mirroring surface frame pacer failed after " +
-                        "${drawFailureTracker.consecutiveFailures()} consecutive draw failures ($detail)."
-                logWarning(message)
-                onFailure(IllegalStateException(message))
+            DrawFailureOutcome.ALREADY_TRIGGERED -> Unit
+            DrawFailureOutcome.FALLBACK_TO_DIRECT -> {
+                triggerFallback(
+                    "after ${drawFailureTracker.consecutiveFailures()} consecutive draw failures ($detail)"
+                )
             }
         }
+    }
+
+    private fun triggerFallback(reason: String) {
+        if (released.get() || !fallbackTriggered.compareAndSet(false, true)) return
+        if (::handler.isInitialized) {
+            handler.removeCallbacks(firstFrameWatchdogRunnable)
+            handler.removeCallbacks(flushPending)
+        }
+        flushScheduled = false
+        logWarning("Mirroring surface frame pacer falling back to direct encoder surface ($reason).")
+        onFallbackToDirect(reason)
     }
 
     private fun initEgl() {
@@ -610,5 +762,6 @@ class SurfaceFramePacer(
     companion object {
         private const val START_TIMEOUT_MS = 2_000L
         private const val RELEASE_TIMEOUT_MS = 1_000L
+        const val FIRST_FRAME_TIMEOUT_MS = 4_000L
     }
 }

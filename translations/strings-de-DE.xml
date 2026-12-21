@@ -722,6 +722,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">Touchscreen deaktivieren</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Mirroring-Frame-Pacer (experimentell)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Taktet Mirroring-Frames vor dem Encodieren über GLES, damit Energiemodus-, Temperatur- und Verbindungslimits auch für GOP-Streams gelten</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Erkannte Kurvenabschnitte auf der TFT-Karte in eigener Farbe zeichnen</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">Protokollierung aktivieren</string>

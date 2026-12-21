@@ -722,6 +722,10 @@
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_disable_touchscreen_4f636f13">Dokunmatik ekranı devre dışı bırak</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Yansıtma kare düzenleyici (deneysel)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Güç modu, sıcaklık ve bağlantı sınırlarının GOP akışlarına da uygulanması için yansıtma karelerini kodlamadan önce GLES üzerinden düzenler</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Algılanan virajlı kesimleri TFT haritasında ayrı bir renkle çiz</string>
     <!-- Source: feature/settings/SettingsScreen.kt -->
     <string name="legacy_enable_logging_e57825e2">Günlük kaydını etkinleştir</string>
