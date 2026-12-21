@@ -1068,20 +1068,26 @@ class ProjectionSessionService : Service() {
             height = profile.height,
             frameRate = profile.frameRate,
             onFrame = { jpeg, frameId ->
-                val accepted = (transport as? SelectingTBoxTransport)
-                    ?.offerJpegFrame(jpeg, frameId) ?: false
-                if (accepted) {
-                    recoveryLoopGuard.onFrameAccepted()
-                    val sent = framesAccepted.incrementAndGet()
-                    frameLogThrottle.rateSuffixIfDue(sent, SystemClock.elapsedRealtime())
-                        ?.let { rate ->
-                            ProjectionEventLog.record(
-                                "JPEG",
-                                "Stills sent to the dashboard: $sent$rate."
-                            )
-                        }
+                if (stopping || recoveryRequested.get()) {
+                    // Do not offer stills or advance RecoveryLoopGuard / JpegDisplaySource's
+                    // frameId while the transport is stopping or recovering.
+                    false
+                } else {
+                    val accepted = (transport as? SelectingTBoxTransport)
+                        ?.offerJpegFrame(jpeg, frameId) ?: false
+                    if (accepted) {
+                        recoveryLoopGuard.onFrameAccepted()
+                        val sent = framesAccepted.incrementAndGet()
+                        frameLogThrottle.rateSuffixIfDue(sent, SystemClock.elapsedRealtime())
+                            ?.let { rate ->
+                                ProjectionEventLog.record(
+                                    "JPEG",
+                                    "Stills sent to the dashboard: $sent$rate."
+                                )
+                            }
+                    }
+                    accepted
                 }
-                accepted
             },
             onFailure = { failure ->
                 serviceScope.launch { if (!stopping) fail("JPEG capture stopped: ${failure.message}") }
