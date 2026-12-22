@@ -347,7 +347,9 @@ class SurfaceFramePacer(
                 }
                 surfaceTexture = st
                 createdSurface = Surface(st).also { inputSurface = it }
-                scheduleFirstFrameWatchdogOnGlThread()
+                // The first-frame watchdog is armed in onCaptureAttached(), not here: a cold Shizuku
+                // bind can take longer than the timeout, and a fallback fired mid-setup would open a
+                // second ScreenOffMirror next to the one still being created.
                 log(
                     "Mirroring surface frame pacer ready (${width}x$height, " +
                         "cap=${gate.currentFrameCap()}fps)."
@@ -389,8 +391,9 @@ class SurfaceFramePacer(
     }
 
     /**
-     * Re-arms the first-frame watchdog once the capture display (`VirtualDisplay` or Shizuku
-     * mirror) is attached so slow display setup does not shorten the first-frame budget.
+     * Arms the first-frame watchdog once the capture display (`VirtualDisplay` or Shizuku
+     * mirror) is attached, so slow display setup neither shortens the first-frame budget nor
+     * lets the fallback run while the capture is still being created.
      */
     fun onCaptureAttached() {
         if (released.get() || firstFrameWatchdog.hasFirstFrame()) return
