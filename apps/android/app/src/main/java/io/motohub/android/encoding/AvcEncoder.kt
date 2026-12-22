@@ -511,9 +511,9 @@ class AvcEncoder(
         frameCapListener?.invoke(frameCap)
     }
 
-    fun setFrameCapListener(listener: (Int) -> Unit) {
+    fun setFrameCapListener(listener: ((Int) -> Unit)?) {
         frameCapListener = listener
-        listener(frameCap)
+        listener?.invoke(frameCap)
     }
 
     private fun drainLoop() {
