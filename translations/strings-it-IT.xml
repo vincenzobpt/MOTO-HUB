@@ -425,6 +425,10 @@
     <string name="legacy_connection_automation_93f3bb33">Connessione e automazione</string>
     <string name="legacy_diagnostics_3748418c">Diagnostica</string>
     <string name="legacy_disable_touchscreen_4f636f13">Disabilita touchscreen</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Regolatore fotogrammi mirroring (sperimentale)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Regola la cadenza dei fotogrammi di mirroring tramite GLES prima della codifica, così i limiti di modalità energia, temperatura e collegamento si applicano ai flussi GOP</string>
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Disegna i tratti curvi rilevati con un colore distinto sulla mappa TFT</string>
     <string name="legacy_enable_logging_e57825e2">Abilita logging</string>
     <string name="legacy_encoder_detail_and_power_mode_for_all_streams_9c18fdcf">Dettaglio encoder e modalità potenza per tutti i flussi</string>

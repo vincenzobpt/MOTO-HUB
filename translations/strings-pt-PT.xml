@@ -425,6 +425,10 @@
     <string name="legacy_connection_automation_93f3bb33">Ligação e automatismos</string>
     <string name="legacy_diagnostics_3748418c">Diagnóstico</string>
     <string name="legacy_disable_touchscreen_4f636f13">Desativar o ecrã tátil</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_mirroring_frame_pacer_experimental_57177a0a">Regulador de fotogramas de espelhamento (experimental)</string>
+    <!-- Source: feature/settings/SettingsScreen.kt -->
+    <string name="legacy_pace_mirroring_frames_through_gles_before_encodi_c6ad356d">Regula o ritmo dos fotogramas de espelhamento através de GLES antes da codificação para aplicar os limites do modo de energia, térmicos e de ligação aos fluxos GOP</string>
     <string name="legacy_draw_detected_curved_segments_in_a_distinct_colo_906c94c">Desenhar os troços com curvas detetados numa cor distinta no mapa TFT</string>
     <string name="legacy_enable_logging_e57825e2">Ativar o registo</string>
     <string name="legacy_encoder_detail_and_power_mode_for_all_streams_9c18fdcf">Detalhe do codificador e modo de energia para todas as transmissões</string>
