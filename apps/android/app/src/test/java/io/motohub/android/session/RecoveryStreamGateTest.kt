@@ -448,10 +448,38 @@ class RecoveryStreamGateTest {
                 adapter = adapter
             )
 
-            assertTrue(recovered)
+            assertFalse(recovered)
+            assertEquals(null, adapter.recoveredAttempt)
             assertEquals(2, adapter.reconnects.size)
             assertEquals(1, adapter.reconnects.count { it.dropLink })
             assertEquals(2, adapter.keptSilentAttempt)
+            assertEquals(null, adapter.timedOutAttempts)
+        }
+
+    @Test
+    fun `wiring never reports a recovery when the dash stays silent twice in the background`() =
+        runBlocking {
+            val adapter = FakeRecoveryAdapter(
+                link = localP2p(),
+                visibleWindow = false,
+                outcomes = ArrayDeque(
+                    listOf(
+                        RecoveryStreamOutcome.TimedOut,
+                        RecoveryStreamOutcome.TimedOut
+                    )
+                )
+            )
+
+            val recovered = runMirroringRecoveryLoop(
+                giveUpMillis = 120_000L,
+                streamStartTimeoutSeconds = 20L,
+                adapter = adapter
+            )
+
+            assertFalse(recovered)
+            assertEquals(null, adapter.recoveredAttempt)
+            assertEquals(2, adapter.keptSilentAttempt)
+            assertTrue(adapter.reconnects.none { it.dropLink })
             assertEquals(null, adapter.timedOutAttempts)
         }
 

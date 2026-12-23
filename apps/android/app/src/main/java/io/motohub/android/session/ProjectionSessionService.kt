@@ -57,6 +57,7 @@ import io.motohub.android.tbox.TBoxSessionRegistry
 import io.motohub.android.tbox.TBoxStreamingLocks
 import io.motohub.android.tbox.TBoxVideoAreaSource
 import io.motohub.android.tbox.negotiateVideoConfiguration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +134,8 @@ class ProjectionSessionService : Service() {
     private var deliveryProbe = VideoDeliveryProbe()
     private val videoStreamStartRequested = AtomicBoolean(false)
     private val recoveryStreamGate = RecoveryStreamGate()
+    /** Waits for late video on a session a recovery left open but silent, to withdraw its notice. */
+    private var silentDashWatchJob: Job? = null
     /**
      * Guards [startCapture] against duplicate concurrent starts. [mediaProjection] is
      * only assigned near the end of [startCapture] (after the T-Box handshake, which can
@@ -836,22 +839,11 @@ class ProjectionSessionService : Service() {
                         }
 
                         override fun onPullsObservedWithoutStreamStart() {
-                            videoStreamStartRequested.set(true)
-                            adaptiveVideoController.onStreamStarted(encoder)
-                            ProjectionEventLog.record(
-                                "WATCHDOG",
-                                "Dashboard began pulling video without re-sending STREAM_START; " +
-                                    "treating recovery as active."
-                            )
+                            acceptPullsAsStreamStart()
                         }
 
                         override fun onRecovered(attempt: Int) {
-                            // Absorb frames dropped while the transport was down before opening the
-                            // adaptive gate back up; a fast (<5s) recovery completes between two ticks.
-                            adaptiveVideoController.onLinkRecovered(encoder)
-                            backpressureGuard.onAccepted()
-                            transportUnavailable.set(false)
-                            recoveryRequested.set(false)
+                            resumeFrameDelivery()
                             encoder?.requestSyncFrame("mirroring T-Box stream recovered")
                             ProjectionEventLog.record(
                                 "WATCHDOG",
@@ -877,12 +869,18 @@ class ProjectionSessionService : Service() {
                         }
 
                         override fun onKeptSilentSessionAfterRetry(attempt: Int) {
+                            // Frames flow again so a slow dash can still pick the stream up.
+                            resumeFrameDelivery()
                             ProjectionEventLog.warning(
                                 "WATCHDOG",
-                                "Mirroring recovery attempt $attempt stayed silent for " +
+                                "Mirroring not recovered: attempt $attempt stayed silent for " +
                                     "${RECOVERY_STREAM_START_TIMEOUT_MS / 1_000L}s after retry; " +
                                     "keeping the connected session open rather than looping."
                             )
+                            ProjectionSourceHealth.noteTrouble(
+                                "Mirroring recovery left the dashboard without video"
+                            )
+                            warnDashWithoutVideo()
                         }
 
                         override fun onCancelPending() {
@@ -907,9 +905,74 @@ class ProjectionSessionService : Service() {
                         }
                     }
                 )
-            } finally {
+            } catch (cancelled: CancellationException) {
+                // Only here: every other exit has already cleared the flag, and by now it may
+                // belong to a newer recovery.
                 recoveryRequested.set(false)
+                throw cancelled
             }
+        }
+    }
+
+    /** Lets frames through again once a recovery is over, whether or not the dash took the stream. */
+    private fun resumeFrameDelivery() {
+        // Absorb frames dropped while the transport was down before opening the
+        // adaptive gate back up; a fast (<5s) recovery completes between two ticks.
+        adaptiveVideoController.onLinkRecovered(encoder)
+        backpressureGuard.onAccepted()
+        transportUnavailable.set(false)
+        recoveryRequested.set(false)
+    }
+
+    private fun acceptPullsAsStreamStart() {
+        videoStreamStartRequested.set(true)
+        adaptiveVideoController.onStreamStarted(encoder)
+        ProjectionEventLog.record(
+            "WATCHDOG",
+            "Dashboard began pulling video without re-sending STREAM_START; " +
+                "treating recovery as active."
+        )
+    }
+
+    /** Tells the rider the dash has no picture, and withdraws the notice if video starts late. */
+    private fun warnDashWithoutVideo() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val openApp = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val text = MotoHubStrings.get(
+            "The connection came back without the picture. Open MOTO-HUB, then stop and start mirroring again."
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(MotoHubStrings.get("The dash is not showing video"))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(SILENT_DASH_NOTIFICATION_ID, notification) }
+        if (stopping) {
+            // The session ended while this was being posted, after its own cleanup had run.
+            manager.cancel(SILENT_DASH_NOTIFICATION_ID)
+            return
+        }
+        silentDashWatchJob?.cancel()
+        silentDashWatchJob = serviceScope.launch {
+            while (!stopping && !videoStreamStartRequested.get()) {
+                if (tBoxHandle?.transport?.hasDashPulledVideo() == true) {
+                    acceptPullsAsStreamStart()
+                } else {
+                    delay(SILENT_DASH_POLL_MS)
+                }
+            }
+            if (stopping) return@launch
+            manager.cancel(SILENT_DASH_NOTIFICATION_ID)
+            encoder?.requestSyncFrame("dashboard took video after a silent recovery")
+            ProjectionEventLog.record("WATCHDOG", "The dashboard is taking video again.")
         }
     }
 
@@ -923,8 +986,7 @@ class ProjectionSessionService : Service() {
         val previousHandle = tBoxHandle ?: error("No T-Box session is available for recovery")
         ProjectionEventLog.record(
             "WATCHDOG",
-            "Reconnecting mirroring EasyConn, attempt=$attempt, reason=$reason" +
-                if (dropLink) " (rebuilding Wi-Fi Direct link)." else "."
+            "Reconnecting mirroring EasyConn, attempt=$attempt, reason=$reason."
         )
         transportEventsJob?.cancel()
         networkEventsJob?.cancel()
@@ -935,13 +997,29 @@ class ProjectionSessionService : Service() {
         previousHandle.transport.stop()
         videoStreamStartRequested.set(false)
         backpressureGuard.onAccepted()
+        // Asked again at the last moment: the transport stop above takes time, and once the group
+        // is gone Android refuses to form a new one for an app that has left the screen.
+        val rebuildLink = dropLink && hasVisibleWindow()
+        if (dropLink) {
+            ProjectionEventLog.record(
+                "WATCHDOG",
+                if (rebuildLink) {
+                    "Rebuilding the Wi-Fi Direct link."
+                } else {
+                    "Keeping the Wi-Fi Direct link: the app left the screen before the rebuild."
+                }
+            )
+        }
         // Keep the link on the first pass for fast reconnects; drop a locally owned Wi-Fi Direct
         // group only after a silent reconnect proved the reused link was wedged and a visible
         // window allows forming a fresh one.
-        TBoxSessionRegistry.clear(previousHandle, retainLinkForRecovery = !dropLink)
-        recoveryKeptLink = !dropLink
-        if (dropLink) {
+        TBoxSessionRegistry.clear(previousHandle, retainLinkForRecovery = !rebuildLink)
+        recoveryKeptLink = !rebuildLink
+        if (rebuildLink) {
             delay(ESCALATED_LINK_SETTLE_MS)
+        } else if (dropLink) {
+            // The loop skips its usual settle when it expects a rebuild.
+            delay(RECOVERY_RETRY_MILLIS)
         }
 
         val link = TBoxLinkResolver.reacquire(
@@ -949,7 +1027,7 @@ class ProjectionSessionService : Service() {
             previousHandle.networkConnector,
             previousHandle.motorcycle,
             NETWORK_REJOIN_WAIT_MILLIS,
-            if (dropLink) null else previousHandle.link,
+            if (rebuildLink) null else previousHandle.link,
             attempt
         )
         TBoxSessionRegistry.retainRecoveryLink(link)
@@ -1053,6 +1131,9 @@ class ProjectionSessionService : Service() {
         adaptiveJob = null
         recoveryJob?.cancel()
         recoveryJob = null
+        silentDashWatchJob?.cancel()
+        silentDashWatchJob = null
+        getSystemService(NotificationManager::class.java).cancel(SILENT_DASH_NOTIFICATION_ID)
         recoveryRequested.set(false)
         hasReachedStreaming = false
         handshakeLinkLostReason.set(null)
@@ -1244,6 +1325,8 @@ class ProjectionSessionService : Service() {
         private const val EXTRA_SCREEN_OFF = "screen_off"
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val SHIZUKU_NOTIFICATION_ID = 4102
+        private const val SILENT_DASH_NOTIFICATION_ID = 4103
+        private const val SILENT_DASH_POLL_MS = 1_000L
         private const val SHIZUKU_RECOVERY_MILLIS = 20_000L
         private const val SHIZUKU_RETRY_MILLIS = 1_000L
         private const val VIDEO_AREA_TIMEOUT_MS = 10_000L

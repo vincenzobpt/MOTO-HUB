@@ -209,6 +209,7 @@ internal interface MirroringRecoveryAdapter {
     fun onRecovered(attempt: Int)
     fun onAttemptFailed(attempt: Int, message: String)
     fun onSilentAttempt(attempt: Int, message: String)
+    /** The session stays open but the dashboard shows no video: the rider has to be told. */
     fun onKeptSilentSessionAfterRetry(attempt: Int)
     fun onCancelPending()
     fun onTimedOut(attempts: Int, lastFailure: String?)
@@ -228,7 +229,11 @@ internal interface MirroringRecoveryAdapter {
  *   existing link without dropping it.
  * - If the transport connects cleanly again and stays silent past the gate after that retry,
  *   keeps the live session open rather than looping until the 120s give-up kills MediaProjection
- *   consent (preserving slow dashes that take >20s to send `STREAM_START`).
+ *   consent (preserving slow dashes that take >20s to send `STREAM_START`). That is not a
+ *   recovery: it ends in [MirroringRecoveryAdapter.onKeptSilentSessionAfterRetry], never in
+ *   [MirroringRecoveryAdapter.onRecovered].
+ *
+ * @return false when the dashboard was left without video, the recovery gave up, or it was stopped.
  */
 internal suspend fun runMirroringRecoveryLoop(
     giveUpMillis: Long,
@@ -266,6 +271,7 @@ internal suspend fun runMirroringRecoveryLoop(
                 RecoveryStreamOutcome.TimedOut -> {
                     if (silentRetriesUsed >= maxSilentRetries) {
                         adapter.onKeptSilentSessionAfterRetry(attempt)
+                        return false
                     } else {
                         val visibleWindow = adapter.hasVisibleWindow()
                         val willDropNext = shouldDropLinkOnEscalatedRecovery(
