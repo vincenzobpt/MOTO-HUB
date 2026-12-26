@@ -2064,6 +2064,8 @@
     <string name="legacy_no_entries_match_the_current_filter_605d2976">没有符合当前筛选条件的记录。</string>
     <string name="legacy_shizuku_stopped_d8f7b926">Shizuku 已停止</string>
     <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">熄屏投屏已结束。点按以重新启动 Shizuku。</string>
+    <string name="legacy_the_dash_is_not_showing_video_a514951c">仪表没有显示画面</string>
+    <string name="legacy_the_connection_came_back_without_the_picture_ope_53155835">连接已恢复，但没有画面。请打开 MOTO-HUB，停止投屏后重新开始。</string>
     <string name="legacy_phone_screen_during_mirroring_7dedf106">投屏时的手机屏幕</string>
     <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">熄屏：仪表显示手机屏幕，手机本身保持黑屏。按电源键可点亮。锁定手机后，仪表会等待您解锁。</string>
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">亮屏：和以往一样，Android 会请求共享屏幕。</string>
