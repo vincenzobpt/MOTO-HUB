@@ -134,8 +134,10 @@ internal class ThinkerRideBleLink(
     /**
      * Scans for the dash, connects, subscribes to notifications, sends the opening handshake and
      * starts the heartbeat. Resolves with the peripheral name once commands can be written.
+     *
+     * [dashName] is the saved dash's SSID, which these dashes also use as their Bluetooth name.
      */
-    suspend fun connect(timeoutMillis: Long): Result<String> {
+    suspend fun connect(timeoutMillis: Long, dashName: String?): Result<String> {
         val adapter = bluetoothManager?.adapter
             ?: return Result.failure(IllegalStateException("This phone has no Bluetooth adapter."))
         if (!isEnabled()) {
@@ -152,7 +154,7 @@ internal class ThinkerRideBleLink(
                 val name = runCatching { result.device.name }.getOrNull() ?: "ThinkerRide dashboard"
                 log("BLE dashboard found: $name (${result.device.address}); connecting.")
                 stopScan(scanner, this)
-                openGatt(result, name)
+                openGatt(result.device, name)
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -170,17 +172,15 @@ internal class ThinkerRideBleLink(
         }
         log("Scanning for the dashboard's Bluetooth service ($serviceUuid).")
 
+        schedule(HELD_LINK_CHECK_MS) {
+            if (!ready.isCompleted && gatt == null && openHeldLink(dashName)) {
+                stopScan(scanner, scanCallback)
+            }
+        }
         scanStop = schedule(timeoutMillis) {
             if (!ready.isCompleted && gatt == null) {
                 stopScan(scanner, scanCallback)
-                completeReady(
-                    Result.failure(
-                        IllegalStateException(
-                            "No ThinkerRide dashboard was found over Bluetooth. Make sure the " +
-                                "dash is on its phone-connection screen and within range."
-                        )
-                    )
-                )
+                if (!openHeldLink(dashName)) completeReady(Result.failure(dashNotFound()))
             }
         }
 
@@ -271,7 +271,27 @@ internal class ThinkerRideBleLink(
         runCatching { scanner.stopScan(callback) }
     }
 
-    private fun openGatt(result: ScanResult, name: String) {
+    /**
+     * Uses the Bluetooth link this phone already holds to the dash (another app's, say), if there
+     * is one: a dash that is connected does not advertise, so no scan will ever find it.
+     */
+    private fun openHeldLink(dashName: String?): Boolean {
+        val held = runCatching { bluetoothManager?.getConnectedDevices(BluetoothProfile.GATT) }
+            .getOrNull().orEmpty()
+            .firstOrNull { ThinkerRideProtocol.isDashName(runCatching { it.name }.getOrNull(), dashName) }
+            ?: return false
+        log("The scan found nothing, but this phone already holds a Bluetooth link to $dashName; using it.")
+        schedule(FALLBACK_CONNECT_TIMEOUT_MS) { completeReady(Result.failure(dashNotFound())) }
+        openGatt(held, dashName.orEmpty())
+        return true
+    }
+
+    private fun dashNotFound() = IllegalStateException(
+        "No ThinkerRide dashboard was found over Bluetooth. Make sure the " +
+            "dash is on its phone-connection screen and within range."
+    )
+
+    private fun openGatt(device: android.bluetooth.BluetoothDevice, name: String) {
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(connectedGatt: BluetoothGatt, status: Int, newState: Int) {
                 when (newState) {
@@ -399,7 +419,7 @@ internal class ThinkerRideBleLink(
             }
         }
         val opened = runCatching {
-            result.device.connectGatt(appContext, false, callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
+            device.connectGatt(appContext, false, callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
         }
         gatt = opened.getOrNull()
         if (gatt == null) {
@@ -603,5 +623,16 @@ internal class ThinkerRideBleLink(
         const val MTU_TIMEOUT_MS = 1_500L
 
         const val WRITE_DRAIN_POLL_MS = 25L
+
+        /** Upper bound on a connection opened on a link the phone already held. */
+        const val FALLBACK_CONNECT_TIMEOUT_MS = 10_000L
+
+        /**
+         * When a scan that has heard nothing looks for a link the phone already holds. Of 50 dashes
+         * found by the scan in rider logs 46 were heard within 1.5s, while 29 of 29 held ones cost
+         * the whole 20s first. Not at once: a link we closed ourselves an instant ago
+         * may still be listed as connected.
+         */
+        const val HELD_LINK_CHECK_MS = 2_000L
     }
 }

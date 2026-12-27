@@ -410,6 +410,15 @@ class ThinkerRideProtocolTest {
     }
 
     @Test
+    fun aHeldBluetoothLinkIsOnlyUsedWhenItIsTheSavedDash() {
+        assertTrue(ThinkerRideProtocol.isDashName("cqky_d51158914", "CQKY_d51158914"))
+        assertFalse(ThinkerRideProtocol.isDashName("CQKY_30632e6b4", "CQKY_d51158914"))
+        // An unreadable name and an unknown dash must not match each other.
+        assertFalse(ThinkerRideProtocol.isDashName(null, null))
+        assertFalse(ThinkerRideProtocol.isDashName("", ""))
+    }
+
+    @Test
     fun theHoldUpHintComesBeforeTheVideoWaitEnds() {
         assertTrue(ThinkerRideTransport.VIDEO_WAIT_NOTICE_MS < ThinkerRideTransport.VIDEO_CONNECT_TIMEOUT_MS)
     }

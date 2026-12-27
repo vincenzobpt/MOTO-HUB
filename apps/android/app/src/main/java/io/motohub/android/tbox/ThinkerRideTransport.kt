@@ -71,6 +71,10 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
     @Volatile
     private var protocolProfile: TBoxModelProfile? = null
 
+    /** The saved dash's SSID, doubling as the Bluetooth name to look for. */
+    @Volatile
+    private var dashName: String? = null
+
     @Volatile
     private var session: Session? = null
     private val sessionLock = Any()
@@ -80,6 +84,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
         motorcycle: io.motohub.android.session.MotorcycleProfile?
     ) {
         protocolProfile = profile
+        dashName = motorcycle?.ssid
     }
 
     override suspend fun discover(link: TBoxLink, expectedModelId: String?): Result<TBoxHost> =
@@ -106,7 +111,7 @@ class ThinkerRideTransport(context: Context) : TBoxTransport {
                 try {
                     created.bindServers()
                     created.startAccepting()
-                    val deviceName = created.ble.connect(BLE_SCAN_TIMEOUT_MS).getOrThrow()
+                    val deviceName = created.ble.connect(BLE_SCAN_TIMEOUT_MS, dashName).getOrThrow()
                     ProjectionEventLog.record(
                         "THINKERRIDE",
                         "Bluetooth handshake running with \"$deviceName\"; waiting for the dash " +

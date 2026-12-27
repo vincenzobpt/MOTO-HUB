@@ -30,6 +30,10 @@ object ThinkerRideProtocol {
      */
     fun isLinkGone(writeStatus: Int?): Boolean = writeStatus == 1 || writeStatus == 4 || writeStatus == 9
 
+    /** True when a Bluetooth device's name is the saved dash's; these dashes use their SSID. */
+    fun isDashName(name: String?, dashName: String?): Boolean =
+        !name.isNullOrBlank() && name.equals(dashName, ignoreCase = true)
+
     /** Control channel: framed JSON + binary handshake; the dash heartbeats here too. */
     const val CONTROL_PORT = 17818
 
