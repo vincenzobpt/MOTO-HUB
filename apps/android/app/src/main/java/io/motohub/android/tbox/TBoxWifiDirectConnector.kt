@@ -1207,6 +1207,13 @@ class TBoxWifiDirectConnector(
         /** Discovery was left running because of the remembered peer-list-cleared quirk. */
         var keptDiscoveryForQuirk = false
 
+        /**
+         * This join already counted a kept-discovery strike. `join()` retries rounds inside one
+         * 35s budget and every round keeps discovery again, so without this a wedged stack that
+         * refuses two rounds would use up both strikes in a single join.
+         */
+        var keptDiscoveryStrikeCounted = false
+
         /** Peer discovery is currently running and has not been stopped yet. */
         var discoveryLeftRunning = false
 
@@ -1521,6 +1528,14 @@ class TBoxWifiDirectConnector(
                 )
                 return
             }
+            if (footprint.keptDiscoveryStrikeCounted) {
+                log(
+                    "Wi-Fi Direct join timed out while keeping discovery running; this join " +
+                        "already counted a kept-discovery failure, so it is not counted again."
+                )
+                return
+            }
+            footprint.keptDiscoveryStrikeCounted = true
             if (quirkStore.recordKeptDiscoveryFailure()) {
                 log(
                     "Wi-Fi Direct join timed out ($KEPT_DISCOVERY_FAILURE_THRESHOLD consecutive " +
@@ -1716,9 +1731,18 @@ class TBoxWifiDirectConnector(
                             hasVisibleWindow = adapter.hasVisibleWindow()
                         )
                         if (keptAttemptFailed) {
-                            val disabled = quirkStore.recordKeptDiscoveryFailure()
                             footprint.keptDiscoveryForQuirk = false
-                            if (disabled) {
+                            // One strike per join: a later round of the same join keeps
+                            // discovery again and must not count a second one.
+                            val alreadyCounted = footprint.keptDiscoveryStrikeCounted
+                            footprint.keptDiscoveryStrikeCounted = true
+                            if (alreadyCounted) {
+                                adapter.log(
+                                    "Kept-discovery connect() failed again in this join " +
+                                        "(${reasonName(reason)}); already counted once, retrying " +
+                                        "with discovery stopped."
+                                )
+                            } else if (quirkStore.recordKeptDiscoveryFailure()) {
                                 adapter.log(
                                     "Kept-discovery connect() failed ($KEPT_DISCOVERY_FAILURE_THRESHOLD " +
                                         "consecutive failures); disabling the kept-discovery quirk " +

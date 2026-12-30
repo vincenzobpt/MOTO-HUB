@@ -927,6 +927,56 @@ class TBoxWifiDirectConnectorTest {
         }
 
     @Test
+    fun `flow counts one kept-discovery strike per join across refused rounds and the timeout`() =
+        kotlinx.coroutines.runBlocking {
+            val store = InMemoryQuirkStore().apply { rememberPeerListClearedOnStop() }
+            val peer = TBoxWifiDirectConnector.P2pDiscoveredPeer("aa:bb:cc:dd:ee:07")
+            // A wedged stack: every connect() is refused, with or without the scan running.
+            val refuseAll: (TBoxWifiDirectConnector.P2pConnectMode, String?, Boolean) -> Int? =
+                { _, _, _ -> android.net.wifi.p2p.WifiP2pManager.ERROR }
+
+            // Join 1: join() runs three rounds on the same footprint, all refused.
+            val fp1 = TBoxWifiDirectConnector.P2pJoinFootprint()
+            repeat(3) {
+                val reason = TBoxWifiDirectConnector.runAttemptJoin(
+                    ssid = "DIRECT-go-CFMOTO-1234",
+                    wpsPin = null,
+                    footprint = fp1,
+                    quirkStore = store,
+                    adapter = FakeP2pRoundAdapter(fp1, peer, emptyList(), onConnect = refuseAll)
+                )
+                assertEquals(android.net.wifi.p2p.WifiP2pManager.ERROR, reason)
+            }
+            assertTrue(fp1.keptDiscoveryStrikeCounted)
+            assertTrue(store.isPeerListClearedOnStopRemembered())
+
+            // A last round is accepted with the scan running and the join then times out: still
+            // the same join, still one strike.
+            val reason = TBoxWifiDirectConnector.runAttemptJoin(
+                ssid = "DIRECT-go-CFMOTO-1234",
+                wpsPin = null,
+                footprint = fp1,
+                quirkStore = store,
+                adapter = FakeP2pRoundAdapter(fp1, peer, emptyList())
+            )
+            assertNull(reason)
+            assertTrue(fp1.keptDiscoveryForQuirk)
+            TBoxWifiDirectConnector.onJoinTimedOut(fp1, store, hasVisibleWindow = true) {}
+            assertTrue(store.isPeerListClearedOnStopRemembered())
+
+            // Join 2 fails the same way: that is the second strike, and it disables the quirk.
+            val fp2 = TBoxWifiDirectConnector.P2pJoinFootprint()
+            TBoxWifiDirectConnector.runAttemptJoin(
+                ssid = "DIRECT-go-CFMOTO-1234",
+                wpsPin = null,
+                footprint = fp2,
+                quirkStore = store,
+                adapter = FakeP2pRoundAdapter(fp2, peer, emptyList(), onConnect = refuseAll)
+            )
+            assertFalse(store.isPeerListClearedOnStopRemembered())
+        }
+
+    @Test
     fun `flow leaves discovery running on PIN joins and skips post-join stopPeerDiscovery`() =
         kotlinx.coroutines.runBlocking {
             val store = InMemoryQuirkStore()
