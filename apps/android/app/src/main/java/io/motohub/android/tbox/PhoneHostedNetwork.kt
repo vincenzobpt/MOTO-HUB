@@ -26,6 +26,16 @@ internal interface PhoneHostedNetwork {
 
     /** Takes the network down. Idempotent; safe to call while [start] is still running. */
     fun close()
+
+    /** How many devices are on the network right now; null when this kind of network cannot tell. */
+    suspend fun clientCount(): Int? = null
+
+    /**
+     * Takes the network down and brings it back under the name the vendor's own app hosts
+     * (`Easyconn_AP-` + four digits). Null when this network cannot be renamed, and then nothing
+     * was touched; a failure means the old network is gone and no new one came up.
+     */
+    suspend fun restartWithVendorName(timeoutMillis: Long, frequencyMhz: Int): Result<Credentials>? = null
 }
 
 /**
@@ -101,4 +111,11 @@ internal class PreferredHostedNetwork(
         closed.set(true)
         active?.close()
     }
+
+    override suspend fun clientCount(): Int? = active?.clientCount()
+
+    override suspend fun restartWithVendorName(
+        timeoutMillis: Long,
+        frequencyMhz: Int
+    ): Result<PhoneHostedNetwork.Credentials>? = active?.restartWithVendorName(timeoutMillis, frequencyMhz)
 }

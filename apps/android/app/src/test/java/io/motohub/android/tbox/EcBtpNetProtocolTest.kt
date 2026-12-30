@@ -192,4 +192,63 @@ class EcBtpNetProtocolTest {
         assertEquals(1, frames.size)
         assertEquals("{\n\"cnt\":1\n}", frames[0].payload.toString(StandardCharsets.UTF_8))
     }
+
+    /** The 142-byte handshake as MotoFun 5.4.0 lays it out (`hud/protocol/e.c`). */
+    private fun innerHandshake(supportFunction: Int, blesdk: Int, wpn: Int, long: Boolean = true): ByteArray {
+        val payload = ByteArray(if (long) 142 else 74)
+        fun int(offset: Int, value: Int) {
+            for (index in 0 until 4) payload[offset + index] = (value shr (8 * index)).toByte()
+        }
+        fun text(offset: Int, value: String) = value.toByteArray(StandardCharsets.UTF_8).copyInto(payload, offset)
+        int(0, 3309)
+        text(4, "0123456789abcdef")
+        text(36, "secret")
+        int(68, supportFunction)
+        payload[72] = blesdk.toByte()
+        payload[73] = wpn.toByte()
+        if (long) {
+            int(74, 66663309)
+            text(78, "Leimao")
+            text(94, "LM-1")
+            text(118, "cfg")
+        }
+        return payload
+    }
+
+    @Test
+    fun `the binary handshake is read field by field`() {
+        val handshake = EcBtpNetProtocol.parseInnerHandshake(innerHandshake(supportFunction = 14, blesdk = 1, wpn = 0))
+
+        assertNotNull(handshake)
+        assertEquals(3309, handshake!!.channel)
+        assertEquals(14, handshake.supportFunction)
+        assertTrue(handshake.supportsBuildNet)
+        assertTrue(handshake.expectsVerifyResult)
+        assertEquals(0, handshake.wpn)
+        assertEquals(66663309, handshake.flavor)
+        assertEquals("Leimao", handshake.carBrand)
+        assertEquals("LM-1", handshake.carModel)
+        assertEquals("cfg", handshake.carConfig)
+    }
+
+    @Test
+    fun `the short binary handshake has no car fields and a truncated one is refused`() {
+        val short = EcBtpNetProtocol.parseInnerHandshake(innerHandshake(supportFunction = 2, blesdk = 0, wpn = 1, long = false))
+
+        assertNotNull(short)
+        assertFalse(short!!.expectsVerifyResult)
+        assertEquals(1, short.wpn)
+        assertNull(short.flavor)
+        assertNull(short.carBrand)
+        assertNull(EcBtpNetProtocol.parseInnerHandshake(ByteArray(73)))
+    }
+
+    @Test
+    fun `the verify result is one zero byte`() {
+        val parsed = EcBtpProtocol.parse(EcBtpNetProtocol.verifyResultPassed())
+
+        assertNotNull(parsed)
+        assertEquals(EcBtpNetProtocol.CMD_VERIFY_RESULT, parsed!!.command)
+        assertEquals(listOf<Byte>(0), parsed.payload.toList())
+    }
 }

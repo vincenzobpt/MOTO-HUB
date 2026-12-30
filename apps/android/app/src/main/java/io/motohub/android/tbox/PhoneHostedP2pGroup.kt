@@ -10,6 +10,7 @@ import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Looper
+import android.os.Parcel
 import io.motohub.android.i18n.MotoHubStrings
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,19 +56,83 @@ internal class PhoneHostedP2pGroup(
         val opened = runCatching { p2p.initialize(appContext, Looper.getMainLooper(), null) }.getOrNull()
             ?: return failure("Android would not open a Wi-Fi Direct channel.")
         channel = opened
-        return withTimeoutOrNull(timeoutMillis) { form(p2p, opened, frequencyMhz) }
+        return withTimeoutOrNull(timeoutMillis) { form(p2p, opened, frequencyMhz, vendorName = false) }
             ?: failure("The Wi-Fi Direct group did not come up within ${timeoutMillis / 1000}s.")
     }
+
+    override suspend fun clientCount(): Int? {
+        val p2p = manager ?: return null
+        val opened = channel ?: return null
+        if (!formed) return null
+        return groupInfo(p2p, opened)?.clientList?.size
+    }
+
+    override suspend fun restartWithVendorName(
+        timeoutMillis: Long,
+        frequencyMhz: Int
+    ): Result<PhoneHostedNetwork.Credentials>? {
+        val p2p = manager ?: return null
+        val opened = channel ?: return null
+        if (closed.get() || !formed) return null
+        // Checked before anything is taken down: a phone that refuses the rename keeps its group.
+        if (!renameWorks()) {
+            log("This phone does not let an app choose a Wi-Fi Direct group's name; keeping the group as it is.")
+            return null
+        }
+        log("Taking the Wi-Fi Direct group down to host it again under the vendor app's name.")
+        action { listener -> p2p.removeGroup(opened, listener) }
+        formed = false
+        delay(REFORM_SETTLE_MS)
+        return withTimeoutOrNull(timeoutMillis) { form(p2p, opened, frequencyMhz, vendorName = true) }
+            ?: failure("The renamed Wi-Fi Direct group did not come up within ${timeoutMillis / 1000}s.")
+    }
+
+    /**
+     * [config] under [name], or null when that cannot be done. `Builder.setNetworkName` insists on
+     * `DIRECT-xy`, and the field behind it is hidden from apps: MotoFun 5.4.0 lifts that limit for
+     * its whole process before writing the field (`WifiHotspotUtils.createCustomAP_p`). Here the
+     * name is swapped in the config's parcelled form instead, which needs no hidden API. The Wi-Fi
+     * service itself only checks the name's length.
+     */
+    private fun renamed(config: WifiP2pConfig, name: String): WifiP2pConfig? = runCatching {
+        val placeholder = config.networkName ?: return null
+        val source = Parcel.obtain()
+        val target = Parcel.obtain()
+        try {
+            config.writeToParcel(source, 0)
+            val swapped = swapUtf16(source.marshall(), placeholder, name) ?: return null
+            target.unmarshall(swapped, 0, swapped.size)
+            target.setDataPosition(0)
+            WifiP2pConfig.CREATOR.createFromParcel(target).takeIf { it.networkName == name }
+        } finally {
+            source.recycle()
+            target.recycle()
+        }
+    }.getOrNull()
+
+    /** A dry run on a throwaway config, so a phone that cannot rename keeps the group it has. */
+    private fun renameWorks(): Boolean = runCatching {
+        val name = vendorGroupName(SecureRandom())
+        val probe = WifiP2pConfig.Builder()
+            .setNetworkName(groupName(placeholderSuffix(name)))
+            .setPassphrase("probe-only")
+            .build()
+        renamed(probe, name) != null
+    }.getOrDefault(false)
 
     private suspend fun form(
         p2p: WifiP2pManager,
         channel: WifiP2pManager.Channel,
-        frequencyMhz: Int
+        frequencyMhz: Int,
+        vendorName: Boolean
     ): Result<PhoneHostedNetwork.Credentials> {
         groupInfo(p2p, channel)?.let { existing ->
             // Ours from an attempt that died without cleaning up: safe to take down. Anything
             // else belongs to someone - a dash's own group, another app - and is not ours to end.
-            if (existing.isGroupOwner && existing.networkName.orEmpty().startsWith(NAME_PREFIX)) {
+            // shortcut: a renamed group is known as ours only within this process; after a crash it
+            // reads as another app's and the hotspot is used instead. Persist the name if that bites.
+            val name = existing.networkName.orEmpty()
+            if (existing.isGroupOwner && (name.startsWith(NAME_PREFIX) || name == lastVendorName)) {
                 log("Removing a Wi-Fi Direct group an earlier attempt left behind (${existing.networkName}).")
                 action { listener -> p2p.removeGroup(channel, listener) }
             } else {
@@ -76,9 +141,13 @@ internal class PhoneHostedP2pGroup(
         }
 
         val random = SecureRandom()
-        val chosenPassphrase = token(random, PASSPHRASE_LENGTH)
+        val vendor = if (vendorName) vendorGroupName(random) else null
+        // MotoFun's own passphrases are lower case and digits only; the renamed group copies that
+        // too, so one attempt rules out both differences.
+        val chosenPassphrase = token(random, PASSPHRASE_LENGTH).let { if (vendorName) it.lowercase() else it }
         val builder = WifiP2pConfig.Builder()
-            .setNetworkName(groupName(token(random, 4)))
+            // A renamed group is built under a placeholder as long as its final name: see [renamed].
+            .setNetworkName(groupName(vendor?.let(::placeholderSuffix) ?: token(random, 4)))
             .setPassphrase(chosenPassphrase)
             .enablePersistentMode(false)
         // The dash's own request wins. Otherwise 5GHz, as the Carbit app asks for whenever the
@@ -97,8 +166,14 @@ internal class PhoneHostedP2pGroup(
                 "2.4GHz band"
             }
         }
-        val config = runCatching { builder.build() }.getOrElse { failure ->
+        val built = runCatching { builder.build() }.getOrElse { failure ->
             return failure("the group configuration was refused (${failure.message})")
+        }
+        val config = if (vendor != null) {
+            renamed(built, vendor)?.also { lastVendorName = vendor }
+                ?: return failure("this phone refused the group name")
+        } else {
+            built
         }
 
         log("Asking Android for a Wi-Fi Direct group on the $placement.")
@@ -195,6 +270,34 @@ internal class PhoneHostedP2pGroup(
         const val PASSPHRASE_LENGTH = 12
         private const val FRAMEWORK_CALL_TIMEOUT_MS = 5_000L
         private const val GROUP_POLL_MS = 250L
+        private const val REFORM_SETTLE_MS = 500L
+
+        /** MotoFun 5.4.0 `WifiApUtils.PREFIX`: what its dashes see every time that app connects. */
+        const val VENDOR_NAME_PREFIX = "Easyconn_AP-"
+
+        /** The last renamed group this process formed, so a leftover one is still known as ours. */
+        @Volatile
+        private var lastVendorName: String? = null
+
+        internal fun vendorGroupName(random: java.util.Random): String =
+            VENDOR_NAME_PREFIX + (0 until 4).joinToString("") { random.nextInt(10).toString() }
+
+        /** What follows [NAME_PREFIX] in a placeholder exactly as long as [finalName]. */
+        private fun placeholderSuffix(finalName: String): String =
+            "0".repeat(finalName.length - NAME_PREFIX.length)
+
+        /**
+         * [bytes] with the single UTF-16LE occurrence of [from] replaced by [to]; null unless the
+         * two are the same length and [from] is there exactly once.
+         */
+        internal fun swapUtf16(bytes: ByteArray, from: String, to: String): ByteArray? {
+            if (from.isEmpty() || from.length != to.length) return null
+            val needle = from.toByteArray(Charsets.UTF_16LE)
+            val at = (0..bytes.size - needle.size)
+                .filter { start -> needle.indices.all { bytes[start + it] == needle[it] } }
+                .singleOrNull() ?: return null
+            return bytes.copyOf().also { to.toByteArray(Charsets.UTF_16LE).copyInto(it, at) }
+        }
         private const val ACTION_SUCCEEDED = -1
         private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
 

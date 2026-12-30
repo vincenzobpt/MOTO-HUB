@@ -57,6 +57,16 @@ internal object EcBtpNetProtocol {
     /** dash -> phone: the newer handshake shape, carrying the same `supportFunction`. */
     const val CMD_HANDSHAKE_RESPONSE: Byte = 0x58
 
+    /**
+     * dash -> phone: the binary handshake some dashes send instead of the JSON one. First seen on
+     * a Leimao dash (modelId 66663309, rider fb38ccb4, 2026-12-25): 142 bytes this app logged as
+     * an unknown command while MotoFun 5.4.0 on the same bike went on to project.
+     */
+    const val CMD_HANDSHAKE_INNER: Byte = 0x59
+
+    /** phone -> dash: the result of the check the vendor's app runs first, one byte, 0 = passed. */
+    const val CMD_VERIFY_RESULT: Byte = 0x60
+
     /** The dash cannot authorise this phone. Retrying is pointless; say so and stop. */
     const val STATUS_AUTH_FAILED = -2
 
@@ -106,6 +116,12 @@ internal object EcBtpNetProtocol {
     fun buildNetFinished(): ByteArray = EcBtpProtocol.build(CMD_NOTIFY_BUILD_NET_FINISH, ByteArray(0))
 
     /**
+     * "The check passed." The vendor's app sends the dash this one byte at this point of the
+     * exchange (`hud/protocol/d.j`, message empty on success), and the dash may wait for it.
+     */
+    fun verifyResultPassed(): ByteArray = EcBtpProtocol.build(CMD_VERIFY_RESULT, byteArrayOf(0))
+
+    /**
      * The credentials of the network the phone is hosting.
      *
      * [mac] is the phone AP's BSSID, which Android does not publish to the app that started the
@@ -135,6 +151,53 @@ internal object EcBtpNetProtocol {
     data class Handshake(val supportFunction: Int, val modelId: String?, val mtu: Int?) {
         val supportsBuildNet: Boolean get() = supportFunction and SUPPORT_BUILD_NET != 0
     }
+
+    /**
+     * The binary handshake ([CMD_HANDSHAKE_INNER]), as MotoFun 5.4.0 reads it
+     * (`hud/protocol/e.c`): channel(4) uuid(32) pwd(32) supportFunction(4) blesdk(1) wpn(1), then
+     * on the long form flavor(4) carBrand(16) carModel(24) carConfig(24). Integers little-endian.
+     * The uuid and pwd fields identify the dash to the vendor's server and are not kept.
+     */
+    data class InnerHandshake(
+        val channel: Int,
+        val supportFunction: Int,
+        val blesdk: Int,
+        val wpn: Int,
+        val flavor: Int?,
+        val carBrand: String?,
+        val carModel: String?,
+        val carConfig: String?
+    ) {
+        val supportsBuildNet: Boolean get() = supportFunction and SUPPORT_BUILD_NET != 0
+
+        /** MotoFun sends [CMD_VERIFY_RESULT] only for these. */
+        val expectsVerifyResult: Boolean get() = blesdk == 1
+    }
+
+    fun parseInnerHandshake(payload: ByteArray): InnerHandshake? {
+        if (payload.size < INNER_HANDSHAKE_SHORT_BYTES) return null
+        fun int(offset: Int): Int =
+            (payload[offset].toInt() and 0xFF) or
+                ((payload[offset + 1].toInt() and 0xFF) shl 8) or
+                ((payload[offset + 2].toInt() and 0xFF) shl 16) or
+                ((payload[offset + 3].toInt() and 0xFF) shl 24)
+        fun text(offset: Int, length: Int): String? =
+            String(payload, offset, length, StandardCharsets.UTF_8).trim { it <= ' ' }.ifBlank { null }
+        val long = payload.size >= INNER_HANDSHAKE_LONG_BYTES
+        return InnerHandshake(
+            channel = int(0),
+            supportFunction = int(68),
+            blesdk = payload[72].toInt() and 0xFF,
+            wpn = payload[73].toInt() and 0xFF,
+            flavor = if (long) int(74) else null,
+            carBrand = if (long) text(78, 16) else null,
+            carModel = if (long) text(94, 24) else null,
+            carConfig = if (long) text(118, 24) else null
+        )
+    }
+
+    private const val INNER_HANDSHAKE_SHORT_BYTES = 74
+    private const val INNER_HANDSHAKE_LONG_BYTES = 142
 
     /** The dash's answer to [CMD_REQUEST_BUILD_NET]: what it wants the phone to do next. */
     data class BuildNet(

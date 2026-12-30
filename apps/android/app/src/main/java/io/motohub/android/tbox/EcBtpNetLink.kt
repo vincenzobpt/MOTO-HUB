@@ -183,6 +183,26 @@ internal class EcBtpNetLink(
         var hosted: PhoneHostedNetwork.Credentials? = null
         var subnet: TBoxHotspotScan.Subnet? = null
         var deadline = System.currentTimeMillis() + EXCHANGE_TIMEOUT_MS
+        var innerHandshake = false
+        var requestedFrequencyMhz = 0
+        var renamedOnce = false
+
+        /** Tells the dash which network to join; false when the credentials do not fit a frame. */
+        fun announce(credentials: PhoneHostedNetwork.Credentials, found: TBoxHotspotScan.Subnet): Boolean {
+            val announcement = EcBtpNetProtocol.phoneApInfo(
+                ssid = credentials.ssid,
+                password = credentials.passphrase,
+                auth = credentials.auth,
+                ip = found.localAddress.hostAddress
+            ) ?: return false
+            send(announcement)
+            deadline = System.currentTimeMillis() + ANNOUNCEMENT_TIMEOUT_MS
+            log(
+                "Told $dashName to join \"${credentials.ssid}\" on " +
+                    "${found.interfaceName} (${found.localAddress.hostAddress})."
+            )
+            return true
+        }
 
         while (true) {
             val remaining = deadline - System.currentTimeMillis()
@@ -192,6 +212,36 @@ internal class EcBtpNetLink(
                 // seconds. Failing here instead would throw away a working network.
                 val built = subnet
                 if (built != null) {
+                    // Separates "never joined" from "joined and silent" in the rider's own log.
+                    val joined = hotspot.clientCount()
+                    if (joined != null) {
+                        log("$joined device(s) on the network this phone hosts, ${ANNOUNCEMENT_TIMEOUT_MS / 1000}s after $dashName was told to join it.")
+                    }
+                    // Only for a dash that spoke the binary handshake and joined nothing: MotoFun
+                    // connects to these while hosting a group named `Easyconn_AP-NNNN`, and the
+                    // name is the one visible difference left. Dashes that work today never get here.
+                    if (innerHandshake && joined == 0 && !renamedOnce) {
+                        renamedOnce = true
+                        val renamed = hotspot.restartWithVendorName(HOTSPOT_TIMEOUT_MS, requestedFrequencyMhz)
+                        if (renamed != null) {
+                            val credentials = renamed.getOrElse { failure -> return Result.failure(failure) }
+                            val found = awaitHostedSubnet()
+                                ?: return Result.failure(
+                                    IllegalStateException(
+                                        "The hotspot started but no network interface appeared for " +
+                                            "it, so the dashboard could not be told where to go."
+                                    )
+                                )
+                            hosted = credentials
+                            subnet = found
+                            if (!announce(credentials, found)) {
+                                return Result.failure(
+                                    IllegalStateException("The hotspot's name and password are too long to send over Bluetooth.")
+                                )
+                            }
+                            continue
+                        }
+                    }
                     log("$dashName never reported its address; letting discovery sweep ${built.interfaceName}.")
                     return Result.success(
                         Provisioned(subnet = built, dashIp = null, dashModelId = modelId, dashName = dashName)
@@ -248,6 +298,36 @@ internal class EcBtpNetLink(
                     }
                 }
 
+                EcBtpNetProtocol.CMD_HANDSHAKE_INNER -> {
+                    val handshake = EcBtpNetProtocol.parseInnerHandshake(frame.payload)
+                    if (handshake == null) {
+                        log("$dashName sent a ${frame.payload.size}-byte binary handshake this app cannot read; asking for a network anyway.")
+                        requestBuildNetOnce()
+                        continue
+                    }
+                    innerHandshake = true
+                    log(
+                        "$dashName binary handshake: supportFunction=${handshake.supportFunction}, " +
+                            "blesdk=${handshake.blesdk}, wpn=${handshake.wpn}, channel=${handshake.channel}" +
+                            (handshake.flavor?.let { ", flavor=$it" } ?: "") +
+                            (handshake.carBrand?.let { ", brand=$it" } ?: "") +
+                            (handshake.carModel?.let { ", model=$it" } ?: "") +
+                            (handshake.carConfig?.let { ", config=$it" } ?: "") + "."
+                    )
+                    if (handshake.expectsVerifyResult) {
+                        send(EcBtpNetProtocol.verifyResultPassed())
+                        log("Sent $dashName the verify result its own app sends at this point.")
+                    }
+                    if (!handshake.supportsBuildNet) {
+                        // Not a refusal as on the JSON handshake: this dialect has only one dash
+                        // behind it so far, and that one answered the request.
+                        log("$dashName does not advertise network setup in this handshake; asking anyway.")
+                    }
+                    if (requestBuildNetOnce()) {
+                        log("Asked $dashName how it wants to be put on a network.")
+                    }
+                }
+
                 EcBtpNetProtocol.CMD_REQUEST_BUILD_NET -> {
                     val status = EcBtpNetProtocol.parseBuildNet(frame.payload)
                     if (status == null) {
@@ -263,6 +343,7 @@ internal class EcBtpNetLink(
                                 // 2.4GHz would otherwise fail for no visible reason.
                                 log("$dashName asked for a ${status.phoneApFrequencyMhz}MHz network.")
                             }
+                            requestedFrequencyMhz = status.phoneApFrequencyMhz
                             val credentials = hotspot.start(HOTSPOT_TIMEOUT_MS, status.phoneApFrequencyMhz)
                                 .getOrElse { failure -> return Result.failure(failure) }
                             val found = awaitHostedSubnet()
@@ -274,20 +355,11 @@ internal class EcBtpNetLink(
                                 )
                             hosted = credentials
                             subnet = found
-                            val announcement = EcBtpNetProtocol.phoneApInfo(
-                                ssid = credentials.ssid,
-                                password = credentials.passphrase,
-                                auth = credentials.auth,
-                                ip = found.localAddress.hostAddress
-                            ) ?: return Result.failure(
-                                IllegalStateException("The hotspot's name and password are too long to send over Bluetooth.")
-                            )
-                            send(announcement)
-                            deadline = System.currentTimeMillis() + ANNOUNCEMENT_TIMEOUT_MS
-                            log(
-                                "Told $dashName to join \"${credentials.ssid}\" on " +
-                                    "${found.interfaceName} (${found.localAddress.hostAddress})."
-                            )
+                            if (!announce(credentials, found)) {
+                                return Result.failure(
+                                    IllegalStateException("The hotspot's name and password are too long to send over Bluetooth.")
+                                )
+                            }
                         }
 
                         EcBtpNetProtocol.STATUS_PHONE_JOINS_DASH -> {
