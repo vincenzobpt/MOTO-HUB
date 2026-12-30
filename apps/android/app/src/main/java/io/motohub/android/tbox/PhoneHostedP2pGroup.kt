@@ -80,11 +80,21 @@ internal class PhoneHostedP2pGroup(
             return null
         }
         log("Taking the Wi-Fi Direct group down to host it again under the vendor app's name.")
-        action { listener -> p2p.removeGroup(opened, listener) }
+        val refused = action { listener -> p2p.removeGroup(opened, listener) }
+        if (refused != null) {
+            log("Android would not take the group down (${describeReason(refused)}); keeping it as it is.")
+            return null
+        }
         formed = false
         delay(REFORM_SETTLE_MS)
-        return withTimeoutOrNull(timeoutMillis) { form(p2p, opened, frequencyMhz, vendorName = true) }
+        val renamed = withTimeoutOrNull(timeoutMillis) { form(p2p, opened, frequencyMhz, vendorName = true) }
             ?: failure("The renamed Wi-Fi Direct group did not come up within ${timeoutMillis / 1000}s.")
+        if (renamed.isSuccess) return renamed
+        // The group the dash was told about is gone by now: without one under the usual name again
+        // a try at a rename would end a connection that used to go on to the sweep.
+        log("The renamed group did not come up (${renamed.exceptionOrNull()?.message}); hosting it under its usual name again.")
+        return withTimeoutOrNull(timeoutMillis) { form(p2p, opened, frequencyMhz, vendorName = false) }
+            ?: failure("The Wi-Fi Direct group did not come up again within ${timeoutMillis / 1000}s.")
     }
 
     /**
