@@ -2063,6 +2063,8 @@
     <string name="legacy_no_entries_match_the_current_filter_605d2976">Aktuálnímu filtru neodpovídají žádné záznamy.</string>
     <string name="legacy_shizuku_stopped_d8f7b926">Shizuku byl zastaven</string>
     <string name="legacy_mirroring_with_the_phone_screen_off_ended_tap_to_e5519e76">Zrcadlení s vypnutou obrazovkou skončilo. Klepnutím Shizuku znovu spustíte.</string>
+    <string name="legacy_the_dash_is_not_showing_video_a514951c">Displej motorky nezobrazuje video</string>
+    <string name="legacy_the_connection_came_back_without_the_picture_ope_53155835">Spojení se obnovilo, ale bez obrazu. Otevřete MOTO-HUB, zastavte zrcadlení a spusťte ho znovu.</string>
     <string name="legacy_phone_screen_during_mirroring_7dedf106">Obrazovka telefonu během zrcadlení</string>
     <string name="legacy_screen_off_the_dashboard_shows_the_phone_s_scree_122ed068">Obrazovka vypnutá: přístrojovka ukazuje obrazovku telefonu, zatímco telefon zůstává tmavý. Tlačítko napájení ji rozsvítí. Když telefon zamknete, přístrojovka počká, až ho odemknete.</string>
     <string name="legacy_screen_on_as_always_android_asks_to_share_the_sc_316d9d2a">Obrazovka zapnutá: jako vždy Android požádá o sdílení obrazovky.</string>

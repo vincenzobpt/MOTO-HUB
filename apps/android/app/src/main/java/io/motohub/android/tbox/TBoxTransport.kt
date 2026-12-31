@@ -93,6 +93,12 @@ interface TBoxTransport {
      * than absorb, or a profile that asked for stills gets silently served something else.
      */
     fun offerStillFrame(jpeg: ByteArray, frameId: Int): Boolean = false
+    /**
+     * True once the dashboard has actively pulled at least one video frame during the current
+     * session. Transports that do not observe dashboard pulls return false by default.
+     */
+    fun hasDashPulledVideo(): Boolean = false
+
     suspend fun stop()
     val events: Flow<TBoxEvent>
 }

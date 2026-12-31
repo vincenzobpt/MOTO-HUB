@@ -155,6 +155,8 @@ class SelectingTBoxTransport(context: Context) : TBoxTransport {
 
     override fun offerAccessUnit(avcc: ByteArray): Boolean = active.offerAccessUnit(avcc)
 
+    override fun hasDashPulledVideo(): Boolean = active.hasDashPulledVideo()
+
     override suspend fun stop() {
         // Stopping every family is deliberate: a routing change between sessions must never leave
         // the previous family's sockets or BLE link alive, and stop() is a no-op on an idle transport.
