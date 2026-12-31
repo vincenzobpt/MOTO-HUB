@@ -421,6 +421,7 @@ class RideDaemonTransport(
     private val dashVideoPulls = AtomicLong(0L)
     /** Whether the dash ever opened the video socket at all - the case before the one above. */
     private val dashVideoSocketOpened = AtomicBoolean(false)
+    private val dashPullRateTracker = DashPullRateTracker()
     private val pxcWatchdogExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "MotoHubPxcWatchdog").apply { isDaemon = true }
     }
@@ -906,6 +907,13 @@ class RideDaemonTransport(
             false
         }
     }
+
+    override fun dashVideoPullRate(): Float? =
+        if (dashVideoSocketOpened.get()) {
+            dashPullRateTracker.currentRate(SystemClock.elapsedRealtime())
+        } else {
+            null
+        }
 
     /**
      * A transient overlap is recoverable: wait briefly for the bounded queue to accept the
@@ -2056,35 +2064,44 @@ class RideDaemonTransport(
                     when (phase) {
                         VIDEO_PULL_SOCKET_OPEN -> {
                             dashVideoSocketOpened.set(true)
+                            dashPullRateTracker.reset()
                             ProjectionEventLog.record(
                                 "TBOX",
                                 "The dashboard opened the video socket."
                             )
                         }
-                        VIDEO_PULL_FIRST -> ProjectionEventLog.record(
-                            "TBOX",
-                            "The dashboard asked for its first video frame; it is consuming the " +
-                                "stream. Anything wrong from here is what it does with the " +
-                                "picture, not whether it is being sent one."
-                        )
-                        // Running totals only keep the counter fresh for [protocolSnapshot];
-                        // logging every one of them would spend the rider's whole log ring on a
-                        // number that is printed with every snapshot anyway.
-                        VIDEO_PULL_PROGRESS -> Unit
-                        VIDEO_PULL_SOCKET_CLOSED -> if (pulls == 0L) {
-                            ProjectionEventLog.warning(
-                                "TBOX",
-                                "The dashboard opened the video socket and closed it without " +
-                                    "ever asking for a single frame. Everything we send is being " +
-                                    "queued and dropped on this side, so no video format, " +
-                                    "bitrate or frame rate can change what the rider sees - the " +
-                                    "dash is not reading the stream at all."
-                            )
-                        } else {
+                        VIDEO_PULL_FIRST -> {
+                            dashPullRateTracker.recordSample(pulls, SystemClock.elapsedRealtime())
                             ProjectionEventLog.record(
                                 "TBOX",
-                                "The dashboard pulled $pulls video frames on this socket."
+                                "The dashboard asked for its first video frame; it is consuming the " +
+                                    "stream. Anything wrong from here is what it does with the " +
+                                    "picture, not whether it is being sent one."
                             )
+                        }
+                        // Running totals keep the counter and pull-rate estimate fresh without
+                        // spending the rider's diagnostic log ring on per-update lines.
+                        VIDEO_PULL_PROGRESS -> dashPullRateTracker.recordSample(
+                            pulls,
+                            SystemClock.elapsedRealtime()
+                        )
+                        VIDEO_PULL_SOCKET_CLOSED -> {
+                            dashPullRateTracker.reset()
+                            if (pulls == 0L) {
+                                ProjectionEventLog.warning(
+                                    "TBOX",
+                                    "The dashboard opened the video socket and closed it without " +
+                                        "ever asking for a single frame. Everything we send is being " +
+                                        "queued and dropped on this side, so no video format, " +
+                                        "bitrate or frame rate can change what the rider sees - the " +
+                                        "dash is not reading the stream at all."
+                                )
+                            } else {
+                                ProjectionEventLog.record(
+                                    "TBOX",
+                                    "The dashboard pulled $pulls video frames on this socket."
+                                )
+                            }
                         }
                     }
                     return
@@ -2479,6 +2496,7 @@ class RideDaemonTransport(
         pxcStreamingBeats.set(0L)
         dashVideoPulls.set(0L)
         dashVideoSocketOpened.set(false)
+        dashPullRateTracker.reset()
         pxcStallReported.set(false)
         pxcQuietDashReported.set(false)
         // Cleared with the rest of the per-session state so a QUERY_TIME that somehow
